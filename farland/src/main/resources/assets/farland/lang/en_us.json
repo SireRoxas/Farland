@@ -1,0 +1,16 @@
+{
+  "farland.options": "Farland",
+  "farland.options.enabled": "Enable Seedgen",
+  "farland.options.enabled.tooltip": "Draws land you have never visited straight from the world seed. Off: Voxy only shows chunks you have already loaded.",
+  "farland.options.distance": "Land distance",
+  "farland.options.distance.tooltip": "How far out land is made, separately from Voxy's render distance. Higher than Voxy: land beyond the view is prepared in advance, after everything you can see. Twice the distance is four times the work and storage.",
+  "farland.options.distance.same": "Same as Voxy",
+  "farland.options.distance.chunks": "%s chunks",
+  "farland.options.threads": "Threads",
+  "farland.options.threads.tooltip": "How many processor threads make land. More is faster, but leaves less for the rest of the game.",
+  "farland.options.threads.auto": "Automatic",
+  "farland.options.caves": "Cave Entrances",
+  "farland.options.caves.tooltip": "Caves that open to the surface can be seen from far away. Changing this redraws the distant land.",
+  "farland.options.trees": "Trees",
+  "farland.options.trees.tooltip": "Grows trees, plants, snow and icebergs in the distance. Changing this redraws the distant land."
+}

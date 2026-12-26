@@ -1,0 +1,51 @@
+// Builds "Lifeforged (Modified).jar": the official Lifeforged jar with the classes in src/ added or replaced.
+
+def libs = rootProject.file('libs')
+def official = new File(libs, 'lifeforged.jar')
+
+neoForge { mods { lifeforged { sourceSet sourceSets.main } } }
+
+dependencies {
+    compileOnly files(official)
+    compileOnly fileTree(libs) { include '*.jar'; exclude 'lifeforged*.jar' }
+}
+
+def commonMixins = ['FarGround', 'FarGrid', 'FarTrees', 'FarDetail', 'FarHeight', 'FarBiome', 'FarPlantsWorld', 'FarPlantsRun', 'FarLandmass', 'FarScan']
+def clientMixins = ['FarSprites', 'FarPopIn']
+def quoted = { list -> list.collect { "\"${it}Mixin\"" }.join(', ') }
+
+tasks.register('packModified', Zip) {
+    description = 'Puts the changed classes into the official Lifeforged jar.'
+    dependsOn 'classes'
+    archiveFileName = 'Lifeforged (Modified).jar'
+    destinationDirectory = layout.buildDirectory.dir('libs')
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+
+    doFirst {
+        if (!official.exists()) throw new GradleException('libs/lifeforged.jar is missing: see libs/README.md')
+    }
+
+    def classes = sourceSets.main.output.classesDirs
+    from classes
+    from(zipTree(official)) {
+        // replaced by the ones in src/
+        exclude 'stilllife/ftfbridge/FtfTerrain*.class', 'stilllife/ftfbridge/StillLifeClimateBridge*.class'
+        filesMatching('stilllife_ftf_bridge.mixins.json') {
+            filter { line ->
+                line.replace('"StructureMixin"', '"StructureMixin", ' + quoted(commonMixins))
+                    .replace('"injectors"', '"client": [' + quoted(clientMixins) + '], "injectors"')
+            }
+        }
+        filesMatching('META-INF/neoforge.mods.toml') {
+            filter { line -> line.replace('displayName = "Lifeforged"', 'displayName = "Lifeforged (Modified)"') }
+        }
+        // the access transformer of src/ has everything the official one has
+        exclude 'META-INF/accesstransformer.cfg'
+    }
+    from('src/main/resources')
+}
+
+tasks.named('assemble') { dependsOn 'packModified' }
+tasks.named('jar') { enabled = false }

@@ -1,0 +1,32 @@
+buildscript {
+    repositories {
+        maven { url = 'https://maven.neoforged.net/releases' }
+        mavenCentral()
+    }
+    configurations.classpath { exclude group: 'gradle.plugin.org.jetbrains.gradle.plugin.idea-ext' }
+    dependencies { classpath 'net.neoforged:moddev-gradle:2.0.141' }
+}
+
+allprojects {
+    apply plugin: 'java-library'
+    apply plugin: 'net.neoforged.moddev'
+
+    repositories { mavenCentral() }
+    java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+    neoForge { version = '21.1.268' }
+    tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+}
+
+group = 'farland'
+version = '0.1.0'
+base { archivesName = 'farland' }
+
+neoForge { mods { farland { sourceSet sourceSets.main } } }
+
+evaluationDependsOn(':lifeforged')
+
+dependencies {
+    // compiled against, never bundled: see libs/README.md
+    compileOnly fileTree('libs') { include '*.jar'; exclude 'lifeforged*.jar' }
+    compileOnly files(project(':lifeforged').tasks.named('packModified'))
+}
