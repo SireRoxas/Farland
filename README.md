@@ -6,7 +6,7 @@
 
 Farland draws land you have never visited, straight from the world seed. It fills
 [Neo-Voxy](#credits-and-licenses)'s distant terrain for worlds made with FreeTerraForged, Still Life and Lifeforged,
-so the land on the horizon is the land you will find when you get there.
+so the land on the horizon is the land you will find when you get there (99% of the time).
 
 
 <br clear="left">
