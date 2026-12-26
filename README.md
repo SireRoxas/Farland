@@ -6,8 +6,7 @@
 
 Farland draws land you have never visited, straight from the world seed. It fills
 [Neo-Voxy](#credits-and-licenses)'s distant terrain for worlds made with FreeTerraForged, Still Life and Lifeforged,
-so the land on the horizon is the land you will find when you get there (99% of the time).
-
+so the land on the horizon is the land you will find when you get there.
 
 <br clear="left">
 
@@ -67,10 +66,8 @@ This makes two jars, which belong together:
 Farland is under the [MIT license](LICENSE).
 
 - **FreeTerraForged** (MIT): Farland began as an adaptation of its Voxy integration, and much of `farland/voxy` still comes from it. Its license is in [`LICENSE-FreeTerraForged.txt`](LICENSE-FreeTerraForged.txt).
-- **Lifeforged** by Sondre and jhurdme (MIT): the ground, strata and snow rules. Its license is in [`lifeforged/LICENSE`](lifeforged/LICENSE).
+- **Lifeforged** by Sondre and jhurdme (MIT): the ground, rock and snow rules. Its license is in [`lifeforged/LICENSE`](lifeforged/LICENSE).
 - **Neo-Voxy** (All Rights Reserved) is not included. Farland hooks into it while the game runs. The formula for the curved world in `VoxyCurve` was rewritten to match Neo-Voxy's, and a few single shader lines are repeated in order to find and replace them.
 - **Still Life** by Jayzet (All Rights Reserved) is not included.
-
-- AI Disclaimer: AI was used significantly during the course of this mods development.
-
+- AI Disclaimer: AI was used during the course of this mods development.
 - AI was NOT used for any of the mods assets, the icon art was handdrawn (digitally).
