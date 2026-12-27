@@ -115,7 +115,7 @@ final class VoxyBackend {
 			sessionLevel = null;
 			return;
 		}
-		Path doneFile = voxy.getStorageBasePath().resolve(id.getWorldId()).resolve("farland-done.bin");
+		Path doneFile = voxy.getStorageBasePath().resolve(id.getWorldId()).resolve(Voxys.NEO ? "farland-done.bin" : "farland-done-voxy.bin");
 		sessionLevel = level;
 		session = new VoxySession(view, engine, doneFile, config, voxy.savingServiceRateLimiter);
 		Farland.LOG.info(

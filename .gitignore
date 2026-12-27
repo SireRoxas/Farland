@@ -1,0 +1,11 @@
+.gradle/
+build/
+run/
+bin/
+.idea/
+*.iml
+.vscode/
+
+# other people's mods, only needed to build: see farland/libs/README.md
+farland/libs/*.jar
+farland/fabric/libs/*.jar

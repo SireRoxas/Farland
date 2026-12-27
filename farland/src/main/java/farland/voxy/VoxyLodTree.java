@@ -101,7 +101,7 @@ public final class VoxyLodTree {
 						continue;
 					}
 					try {
-						long[] raw = section.materialize();
+						long[] raw = Voxys.blocks(section);
 						for (int i = 0; i < VOXELS; i++) {
 							long id = raw[i];
 							if (id != 0 && id != UNWRITTEN && !real.hasAnySection(sx * 32 + (i & 31), sz * 32 + ((i >> 5) & 31))) {
@@ -159,7 +159,7 @@ public final class VoxyLodTree {
 					if (child == null) {
 						continue;
 					}
-					if (child.getNonEmptyChildren() != 0 || lvl > 1 && hasBlocks(child.materialize())) {
+					if (child.getNonEmptyChildren() != 0 || lvl > 1 && hasBlocks(Voxys.blocks(child))) {
 						tops[q] = sy * 2 + oy;
 						left--;
 					}
@@ -183,7 +183,7 @@ public final class VoxyLodTree {
 				continue;
 			}
 			try {
-				long[] raw = section.materialize();
+				long[] raw = Voxys.blocks(section);
 				boolean changed = false;
 				for (int i = 0; i < VOXELS; i++) {
 					int q = i >> 4 & 1 | (i >> 9 & 1) << 1;
@@ -244,7 +244,7 @@ public final class VoxyLodTree {
 			}
 			WorldSection section = engine.acquire(childLvl, childX, childY, childZ);
 			try {
-				long[] raw = section.materialize();
+				long[] raw = Voxys.blocks(section);
 				boolean isComplete = real.complete;
 				int delta = 0;
 				boolean changed = false;
@@ -334,7 +334,7 @@ public final class VoxyLodTree {
 					colMasks = new long[1024];
 				}
 				upsample(source, ox, oy, oz, child, childY == 1);
-				long[] raw = section.materialize();
+				long[] raw = Voxys.blocks(section);
 				real.fillColumnMasks(0, section.x, section.z, colMasks);
 				int added = 0;
 				for (int ly = 0; ly < 32; ly++) {
@@ -407,7 +407,7 @@ public final class VoxyLodTree {
 				if (children != 0 && (children & path) != 0) {
 					continue;
 				}
-				long[] data = section.materialize();
+				long[] data = Voxys.blocks(section);
 				if (children == 0 && !hasBlocks(data)) {
 					continue;
 				}
@@ -442,7 +442,7 @@ public final class VoxyLodTree {
 				int bx = (sx & msk) << (4 - lvl);
 				int by = (sy & msk) << (4 - lvl);
 				int bz = (sz & msk) << (4 - lvl);
-				long[] secD = worldSection.materialize();
+				long[] secD = Voxys.blocks(worldSection);
 				int baseSec = bx | (bz << 5) | (by << 10);
 				int baseVIdx = VoxelizedSection.getBaseIndexForLevel(lvl);
 				int secMsk = 0xF >> lvl;

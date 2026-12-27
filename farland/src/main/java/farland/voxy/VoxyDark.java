@@ -16,7 +16,7 @@ public final class VoxyDark {
 			return;
 		}
 		try {
-			long[] was = far._rawOrNull();
+			long[] was = Voxys.blocksIfThere(far);
 			if (was == null) {
 				return;
 			}

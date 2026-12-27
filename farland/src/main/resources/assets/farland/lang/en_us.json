@@ -12,5 +12,15 @@
   "farland.options.caves": "Cave Entrances",
   "farland.options.caves.tooltip": "Caves that open to the surface can be seen from far away. Changing this redraws the distant land.",
   "farland.options.trees": "Trees",
-  "farland.options.trees.tooltip": "Grows trees, plants, snow and icebergs in the distance. Changing this redraws the distant land."
+  "farland.options.trees.tooltip": "Grows trees, plants, snow and icebergs in the distance. Changing this redraws the distant land.",
+  "farland.options.reach0": "1-Block Detail",
+  "farland.options.reach1": "2-Block Detail",
+  "farland.options.reach2": "4-Block Detail",
+  "farland.options.reach3": "8-Block Detail",
+  "farland.options.reach.value": "%s%% (~%s chunks)",
+  "farland.options.reach.tooltip": "How far out this level of detail goes before the next coarser one takes over. 16-block detail fills the rest, up to Voxy's render distance. A coarser level is stretched along where a finer one needs it. Twice the distance is about four times the work and video memory for that level.",
+  "farland.options.borders": "Soft Biome Borders",
+  "farland.options.borders.tooltip": "How far grass, leaf and water colours of neighbouring biomes run into each other in the distance. Changing this redraws the distant land.",
+  "farland.options.borders.off": "Off",
+  "farland.options.borders.blocks": "%s blocks"
 }

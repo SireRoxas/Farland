@@ -5,16 +5,16 @@ Changes to [Lifeforged](https://github.com/sondre2502/lifeforged_sondre) 6.1.3 b
 
 The build takes the official jar from `libs/lifeforged.jar`, and adds or replaces these classes:
 
+These are the same changes as in the pull request to Lifeforged. Once they are in an official version, this folder is not needed any more.
+
 **Changed files**
-- `StillLifeClimateBridge`: biome questions about places that are not being generated (maps, previews) are answered without erosion, which is much faster.
+- `DecorateSnowFeatureMixin`: works with FreeTerraForged 1.0.0069 and newer too, where Lifeforged 6.1.3 stops the game at the start.
+- `StillLifeClimateBridge`: quick heights have a cache of their own, so that they never get into chunks that are being generated.
 - `FtfTerrain`: bottom slabs no longer count as ground, so snow does not float above them.
+- `UnifiedBiomeSourceMixin`: remembers biomes on threads that ask for distant ground.
 
 **New files**
-- `SlabGround`: the slab check used above.
 - `FarGround`, `FarCells`, `FarStand`, `Blur`: the ground of a single far column, without generating its chunk. Farland is built on this.
 - `FarCaves`: where caves open to the surface.
 - `FarCrater`: the lava lakes of volcanoes.
-- `mixin/Far…`: the hooks for all of this.
-
-`FarPlants`, `FarSprites`, `FarPopIn` and some of the mixins improve SeedGen Vulkanite, which Farland does not need.
-They reach it by name and do nothing when it is not installed.
+- `mixin/NoiseChunkAccessor`: how high the noise of a chunk reaches.

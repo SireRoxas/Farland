@@ -2,7 +2,6 @@ package farland.mixin;
 
 import java.util.List;
 import java.util.Set;
-import net.neoforged.fml.loading.LoadingModList;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -14,8 +13,18 @@ public final class Plugin implements IMixinConfigPlugin {
          return true;
       }
 
-      var voxy = LoadingModList.get().getModFileById("voxy");
-      return voxy != null && (!mixin.contains("Edges") && !mixin.contains("Curve") && !mixin.contains("Near") && !mixin.contains("Real") || voxy.getMods().get(0).getDisplayName().contains("Neo"));
+      String voxy = farland.Loader.name("voxy");
+      if (voxy == null) {
+         return false;
+      }
+
+      boolean neo = voxy.contains("Neo");
+      // these are about things of which only one of the two Voxys has any, or has them elsewhere
+      if (mixin.endsWith("VoxyEdgesMixin") || mixin.endsWith("VoxyNearMixin") || mixin.endsWith("VoxySeaMixin")) {
+         return neo;
+      }
+
+      return !mixin.contains("Plain") || !neo;
    }
 
    @Override

@@ -1,6 +1,6 @@
 {
   "required": true, "package": "farland.mixin", "compatibilityLevel": "JAVA_21", "plugin": "farland.mixin.Plugin",
-  "mixins": ["BlockMixin", "MatchingBlocksMixin", "RulesMixin", "AskedMixin", "TreeFeatureMixin", "ProtoChunkMixin", "ChunkGeneratorMixin", "WorldGenRegionMixin"],
-  "client": ["VoxyCurveMixin", "VoxyCurveShaderMixin", "VoxyEdgesMixin", "VoxyNearMixin", "VoxyNodeManagerMixin", "VoxyRealMixin", "VoxySeaMixin", "VoxyWorldUpdaterMixin"],
+  "mixins": ["BlockMixin", "MatchingBlocksMixin", "RulesMixin", "AskedMixin", "TreeFeatureMixin", "StructureTemplateMixin", "ProtoChunkMixin", "ChunkGeneratorMixin", "WorldGenRegionMixin", "ClimateCellMixin", "SlabsMixin", "TreelineMixin", "MountainSnowMixin", "LeafSnowMixin", "LandCacheMixin", "FeaturifyMixin", "NbtFeatureMixin", "NoiseHeightMixin", "CaveShapeMixin"],
+  "client": ["VoxyCurveMixin", "VoxyCurveShaderMixin", "VoxyEdgesMixin", "VoxyPlainEdgesMixin", "VoxyNearMixin", "VoxyPlainNearMixin", "VoxyNodeManagerMixin", "VoxyRealMixin", "VoxySeaMixin", "VoxyWorldUpdaterMixin", "VoxyOneOfUsMixin", "VoxyReloadMixin"],
   "injectors": { "defaultRequire": 0 }
 }
