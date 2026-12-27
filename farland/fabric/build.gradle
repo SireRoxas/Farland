@@ -1,0 +1,41 @@
+// Farland for Fabric: ../src with the classes in src/ in place of the ones of the same name. Needs the jars named in README.md.
+plugins { id 'fabric-loom' version '1.10-SNAPSHOT' }
+
+version = '0.7.1'
+base { archivesName = 'farland-fabric' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.fabricmc.net/' }
+}
+
+dependencies {
+    minecraft 'com.mojang:minecraft:1.21.1'
+    mappings loom.officialMojangMappings()
+    modImplementation 'net.fabricmc:fabric-loader:0.16.14'
+    modImplementation 'net.fabricmc.fabric-api:fabric-api:0.116.18+1.21.1'
+    modCompileOnly files('libs/freeterraforged-fabric.jar', 'libs/lifeforged-fabric.jar', 'libs/sodium-fabric.jar')
+    // the names of Minecraft in it do not matter: Farland uses only Voxy's own, and the ones of both Voxys
+    compileOnly files('../libs/neo-voxy.jar')
+}
+
+// what this folder has itself is not taken from the main sources
+def own = fileTree('src/main/java').matching { include '**/*.java' }.collect { file('src/main/java').toPath().relativize(it.toPath()).toString().replace('\\', '/') }
+def shared = tasks.register('shared', Sync) {
+    from('../src/main/java') { exclude own }
+    into layout.buildDirectory.dir('shared/java')
+}
+def pictures = tasks.register('sharedResources', Sync) {
+    from('../src/main/resources') { exclude 'META-INF/**', 'farland.mixins.json' }
+    into layout.buildDirectory.dir('shared/resources')
+}
+sourceSets.main {
+    java.srcDir shared
+    resources.srcDir pictures
+}
+processResources {
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') { expand version: project.version }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8'; options.release = 21 }

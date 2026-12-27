@@ -1,5 +1,9 @@
 package farland;
 
-/** On the land that things grow on in the distance only: nobody walks there, only what is seen matters. */
 public interface Afar {
+   int ROOM = (int)Math.max(2048L, Math.min(8192L, (Runtime.getRuntime().maxMemory() >> 3) / 120000L));
+
+   boolean warm();
+
+   int floor();
 }

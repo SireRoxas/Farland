@@ -199,7 +199,7 @@ final class VoxyWriter {
 		}
 		WorldSection section = this.engine.acquire(lvl, x, y, z);
 		try {
-			long[] raw = section.materialize();
+			long[] raw = Voxys.blocks(section);
 			byte children = section.getNonEmptyChildren();
 			boolean changed = false;
 			boolean hasAnyBlocks = false;
@@ -276,7 +276,7 @@ final class VoxyWriter {
 		}
 		WorldSection section = this.engine.acquire(0, x, y, z);
 		try {
-			long[] raw = section.materialize();
+			long[] raw = Voxys.blocks(section);
 			int delta = 0;
 			boolean isComplete = this.real.complete;
 			if (this.allRealMasksZero && isComplete) {

@@ -1,0 +1,24 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "stilllife.ftfbridge.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "SamplerDecorationMixin",
+    "ScreeFeatureMixin",
+    "DecorateSnowFeatureMixin",
+    "MinecraftBiomeSourceGraphsMixin",
+    "TerrainBiomeRoleSelectionMixin",
+    "UpliftContinentGeneratorMixin",
+    "FastStrataSequenceRuleMixin",
+    "ChunkStatusTasksMixin",
+    "MultiPackResourceManagerMixin",
+    "UnifiedBiomeSourceMixin",
+    "ChunkAccessMixin",
+    "StructureMixin",
+    "NoiseChunkAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,8 @@
+// A build of its own: with it in the main one, NeoForge could not be built without Fabric's jars.
+pluginManagement {
+    repositories {
+        maven { url = 'https://maven.fabricmc.net/' }
+        gradlePluginPortal()
+    }
+}
+rootProject.name = 'farland-fabric'

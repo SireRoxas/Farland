@@ -5,7 +5,7 @@
 *See that mountain?*
 
 Farland draws land you have never visited, straight from the world seed. It fills
-[Neo-Voxy](#credits-and-licenses)'s distant terrain for worlds made with FreeTerraForged, Still Life and Lifeforged,
+[Voxy](#credits-and-licenses)'s distant terrain for worlds made with FreeTerraForged, Still Life and Lifeforged,
 so the land on the horizon is the land you will find when you get there.
 
 <br clear="left">
@@ -21,9 +21,11 @@ so the land on the horizon is the land you will find when you get there.
 ## Needs
 
 - Minecraft 1.21.1, NeoForge 21.1.268 or newer
-- FreeTerraForged 1.0.0062
+- FreeTerraForged 1.0.0071
 - Still Life, and **Lifeforged (Modified)**, which is built here. It replaces the official Lifeforged jar.
-- Neo-Voxy 0.5.0, for drawing
+- One of these, for drawing:
+  - Neo-Voxy 0.5.0
+  - Voxy 0.2.16-beta (the one for Minecraft 1.21.11) together with Roxy 0.5.1
 - Sodium, for the settings page
 
 Other versions may work but have not been tested. Neither have shaders and multiplayer.
@@ -51,14 +53,16 @@ You need Java 21 and the mods listed in [`libs/README.md`](libs/README.md).
 
 This makes two jars, which belong together:
 
-- `build/libs/farland-0.1.0.jar`
+- `build/libs/farland-0.7.1.jar`
 - `lifeforged/build/libs/Lifeforged (Modified).jar`
 
 ## How the code is laid out
 
 - `src/main/java/farland`: makes the land. `LandTiles` builds the tiles, `Woods` grows the trees, `Ice` the sea ice.
-- `src/main/java/farland/voxy`: hands it to Neo-Voxy. `VoxySession` decides what is made next, `VoxyReal` draws what is zoomed in on, `FarMenu` is the settings page.
-- `src/main/java/farland/mixin`: hooks into Minecraft and Neo-Voxy.
+- `src/main/java/farland/voxy`: hands it to Voxy. `Voxys` knows which of the two Voxys is there, `VoxySession` decides what is made next, `VoxyReal` draws what is zoomed in on, `FarMenu` is the settings page.
+- `src/main/java/farland/mixin`: hooks into Minecraft and Voxy. Those with `Plain` in their name are for the usual Voxy only.
+- `src/main/java/farland/Loader.java`: the little that is different from one mod loader to the other.
+- `fabric`: an experimental version for Fabric that nobody has started yet. See its [README](farland/fabric/README.md).
 - `lifeforged`: the changes to Lifeforged. See its [README](lifeforged/README.md).
 
 ## Credits and licenses
@@ -67,7 +71,7 @@ Farland is under the [MIT license](LICENSE).
 
 - **FreeTerraForged** (MIT): Farland began as an adaptation of its Voxy integration, and much of `farland/voxy` still comes from it. Its license is in [`LICENSE-FreeTerraForged.txt`](LICENSE-FreeTerraForged.txt).
 - **Lifeforged** by Sondre and jhurdme (MIT): the ground, rock and snow rules. Its license is in [`lifeforged/LICENSE`](lifeforged/LICENSE).
-- **Neo-Voxy** (All Rights Reserved) is not included. Farland hooks into it while the game runs. The formula for the curved world in `VoxyCurve` was rewritten to match Neo-Voxy's, and a few single shader lines are repeated in order to find and replace them.
+- **Voxy** and **Neo-Voxy** (All Rights Reserved) are not included. Farland hooks into them while the game runs. The formula for the curved world in `VoxyCurve` was rewritten to match Neo-Voxy's, and a few single shader lines are repeated in order to find and replace them.
 - **Still Life** by Jayzet (All Rights Reserved) is not included.
 - AI Disclaimer: AI was used during the course of this mods development.
 - AI was NOT used for any of the mods assets, the icon art was handdrawn (digitally).

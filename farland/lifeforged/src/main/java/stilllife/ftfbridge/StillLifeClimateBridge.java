@@ -1649,6 +1649,17 @@ public final class StillLifeClimateBridge {
       return t * t * (3.0 - 2.0 * t);
    }
 
+   /** For distant ground (FarGround): heights without erosion for this thread, until switched off. */
+   static void quickHeights(boolean on) {
+      QUICK_HEIGHTS.set(on);
+   }
+
+   /** Like snowLineDistance, from the nearest quart alone. */
+   static double quickSnowLineDistance(int x, int y, int z) {
+      World w = active;
+      return w == null ? Double.NaN : (y - lineHeight(w, x >> 2, z >> 2, true)) / verticalScale();
+   }
+
    /** The mountain line (snow: the snow line) at a 4x4 column, in blocks, wander included. */
    private static double lineHeight(StillLifeClimateBridge.World w, int qx, int qz, boolean snow) {
       double t = quartTemperature(w, qx, qz);
@@ -1721,14 +1732,8 @@ public final class StillLifeClimateBridge {
     * on Still Life's -1..1 scale: the temperature the biome lookup would read there at sea level.
     */
    private static double ftfSeaTemperature(StillLifeClimateBridge.World w, int x, int z) {
-      Cell cell;
-      if (QUICK_HEIGHTS.get()) {
-         // a preview: FreeTerraForged already has this point, climate included; working it out again asks for whole river networks
-         cell = CellSampler.getCachedOrLookup(w.ctx.lookup, x, z, true);
-      } else {
-         cell = CLIMATE_CACHE.get().cell.reset();
-         w.ctx.heightmap.apply(cell, x, z, true);
-      }
+      Cell cell = CLIMATE_CACHE.get().cell.reset();
+      w.ctx.heightmap.apply(cell, x, z, true);
       double t01 = clamp((cell.temperature + 1.0) / 2.0, 0.0, 1.0);
       Levels levels = w.ctx.levels;
       if (w.ftfCooling != 0.0 && cell.height > levels.ground && t01 > 0.0) {
@@ -1739,7 +1744,7 @@ public final class StillLifeClimateBridge {
    }
 
    private static final ThreadLocal<TempCache> TEMP_CACHE = ThreadLocal.withInitial(TempCache::new);
-   /** Quick answers are kept apart, so real generation never reads one. */
+   /** Quick heights give other values, which must not reach the biomes of chunks being generated. */
    private static final ThreadLocal<TempCache> QUICK_TEMP_CACHE = ThreadLocal.withInitial(TempCache::new);
 
    private static final class TempCache {

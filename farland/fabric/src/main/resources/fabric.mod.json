@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "farland",
+  "version": "${version}",
+  "name": "Farland",
+  "description": "See that mountain?",
+  "contact": {
+    "sources": "https://github.com/SireRoxas/Farland",
+    "issues": "https://github.com/SireRoxas/Farland/issues"
+  },
+  "license": "MIT",
+  "icon": "farland.png",
+  "environment": "*",
+  "entrypoints": {
+    "client": [
+      "farland.Farland"
+    ],
+    "sodium:config_api_user": [
+      "farland.voxy.FarMenu"
+    ]
+  },
+  "mixins": [
+    "farland.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.15.0",
+    "minecraft": "~1.21.1",
+    "java": ">=21",
+    "fabric-command-api-v2": "*",
+    "freeterraforged": "*",
+    "stilllife_ftf_bridge": "*"
+  },
+  "suggests": {
+    "voxy": "*"
+  }
+}
