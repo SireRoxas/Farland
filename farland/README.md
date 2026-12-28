@@ -40,7 +40,7 @@ Video Settings → Farland, saved in `config/farland.json`.
 | --- | --- |
 | Enable Seedgen | Turns far land from the seed on or off. |
 | Land distance | How far out land is made, separately from Voxy's render distance. Land past Voxy's distance is prepared in advance; it shows once Voxy's distance is raised. |
-| Threads | How many processor threads make land. |
+| Threads | How many processor threads make land. Automatic is half of what the processor has, 8 at most. Fewer leave more for the game, and the distance fills in more slowly. |
 | Cave Entrances | Shows caves that open to the surface. |
 | Trees | Trees, plants, snow and icebergs in the distance. |
 
@@ -54,7 +54,7 @@ You need Java 21 and the mods listed in [`libs/README.md`](libs/README.md).
 
 This makes two jars, which belong together:
 
-- `build/libs/farland-0.7.1.jar`
+- `build/libs/farland-0.7.3.jar`
 - `lifeforged/build/libs/Lifeforged (Modified).jar`
 
 ## How the code is laid out

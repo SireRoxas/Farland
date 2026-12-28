@@ -63,6 +63,19 @@ final class VoxyWriter {
 		this.writeLocked(first.tileX >> shift, first.tileZ >> shift, group);
 	}
 
+	/** In place of land that is not known yet: that which is coarser, in smaller pieces. False if there is none. */
+	boolean hold(LodTile[] group) {
+		LodTile first = group[0];
+		int shift = WorldEngine.MAX_LOD_LAYER - first.lvl;
+		ReentrantLock lock = VoxyLodTree.lock(first.tileX >> shift, first.tileZ >> shift);
+		lock.lock();
+		try {
+			return VoxyLodTree.split(this.engine, this.real, first, first.lvl);
+		} finally {
+			lock.unlock();
+		}
+	}
+
 	private void writeLocked(int lvl4X, int lvl4Z, LodTile... tiles) {
 		ReentrantLock lock = VoxyLodTree.lock(lvl4X, lvl4Z);
 		lock.lock();
@@ -78,6 +91,7 @@ final class VoxyWriter {
 			// Link all newly populated sibling children to their shared parent(s) in one atomic pass
 			// so Voxy never splits a coarse parent before all 4 horizontal children have their voxels written.
 			if (!this.pendingParentBits.isEmpty() && childLvl < WorldEngine.MAX_LOD_LAYER) {
+				VoxyLodTree.split(this.engine, this.real, tiles[0], childLvl + 1);
 				this.flushParentLinks(childLvl + 1);
 			}
 			this.trim(tiles);
@@ -111,6 +125,20 @@ final class VoxyWriter {
 			return;
 		}
 		VoxyNear.raise(tile.lvl, tile.tileX, tile.tileZ, tile.voxelMinY + maxSolidY + 1 << tile.lvl);
+		// (cells of 128 blocks: a tile of 32 voxels has one of them or more, or is a part of one)
+		int cells = Math.max(1, 32 << tile.lvl >> 7);
+		int wide = 32 / cells;
+		for (int cz = 0; cz < cells; cz++) {
+			for (int cx = 0; cx < cells; cx++) {
+				int top = -1;
+				for (int i = 0; i < wide * wide; i++) {
+					top = Math.max(top, tile.columnTop((cz * wide + i / wide) * 32 + cx * wide + i % wide));
+				}
+				if (top >= 0) {
+					VoxyNear.raiseFine((tile.tileX << 5 + tile.lvl >> 7) + cx, (tile.tileZ << 5 + tile.lvl >> 7) + cz, tile.voxelMinY + top + 1 << tile.lvl);
+				}
+			}
+		}
 		int minSection = Math.floorDiv(tile.voxelMinY, 32);
 		int maxSection = Math.min(
 				Math.floorDiv(tile.voxelMinY + tile.voxelsY - 1, 32),
@@ -204,13 +232,16 @@ final class VoxyWriter {
 			boolean changed = false;
 			boolean hasAnyBlocks = false;
 			boolean isComplete = this.real.complete;
+			int sides = 0;
 			if (this.allRealMasksZero && isComplete) {
 				hasAnyBlocks = count > 0;
 				changed = !Arrays.equals(raw, data);
 				if (changed) {
+					sides = VoxyLodTree.sides(raw, data);
 					System.arraycopy(data, 0, raw, 0, data.length);
 				}
 			} else {
+				sides = VoxyLodTree.unwritten(raw) ? 0b111111 : 0;
 				for (int ly = 0; ly < 32; ly++) {
 					long yMask = VoxyLodTree.RealChunks.voxelSectionMask(lvl, y, ly);
 					int sliceBase = ly << 10;
@@ -234,6 +265,9 @@ final class VoxyWriter {
 							hasAnyBlocks = true;
 						}
 						if (old != next) {
+							if (VoxyLodTree.looksOther(old, next)) {
+								sides |= VoxyLodTree.sidesAt(i);
+							}
 							raw[i] = next;
 							changed = true;
 						}
@@ -241,7 +275,7 @@ final class VoxyWriter {
 				}
 			}
 			if (changed) {
-				this.engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, 0b111111);
+				this.engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, sides);
 			}
 			if (hasAnyBlocks || children != 0) {
 				this.queueParentLink(section);
@@ -278,6 +312,7 @@ final class VoxyWriter {
 		try {
 			long[] raw = Voxys.blocks(section);
 			int delta = 0;
+			int sides;
 			boolean isComplete = this.real.complete;
 			if (this.allRealMasksZero && isComplete) {
 				if (Arrays.equals(raw, data)) {
@@ -286,10 +321,12 @@ final class VoxyWriter {
 					}
 					return;
 				}
+				sides = VoxyLodTree.sides(raw, data);
 				System.arraycopy(data, 0, raw, 0, data.length);
 				delta = count - section.getNonEmptyBlockCount();
 			} else {
 				boolean changed = false;
+				sides = VoxyLodTree.unwritten(raw) ? 0b111111 : 0;
 				for (int ly = 0; ly < 32; ly++) {
 					long yMask = VoxyLodTree.RealChunks.voxelSectionMask(0, y, ly);
 					int sliceBase = ly << 10;
@@ -307,6 +344,9 @@ final class VoxyWriter {
 							continue;
 						}
 						raw[i] = next;
+						if (VoxyLodTree.looksOther(old, next)) {
+							sides |= VoxyLodTree.sidesAt(i);
+						}
 						delta += VoxyLodTree.isNotAirInt(next) - VoxyLodTree.isNotAirInt(old);
 						changed = true;
 					}
@@ -323,7 +363,7 @@ final class VoxyWriter {
 			this.engine.markDirty(
 					section,
 					WorldEngine.UPDATE_TYPE_BLOCK_BIT | (stateChanged ? WorldEngine.UPDATE_TYPE_CHILD_EXISTENCE_BIT : 0),
-					0b111111
+					sides
 			);
 			if (section.getNonEmptyChildren() != 0) {
 				this.queueParentLink(section);

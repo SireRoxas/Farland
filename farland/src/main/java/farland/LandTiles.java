@@ -71,13 +71,20 @@ public final class LandTiles implements AutoCloseable {
    private final BlockState[] over = new BlockState[256];
    private boolean trees = true;
    private boolean missing;
+   private boolean blank;
+   private final java.util.Set<Holder<Biome>> lacking = new java.util.HashSet<>();
+   /** Looks from before the mods changed: they stand in until there is a new one. */
+   private static final java.util.Set<LandTiles.Look> OLD = java.util.Collections.newSetFromMap(java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>()));
    private int blend;
    private final Worn worn = new Worn();
    private Worn wear;
+   private Sketch sketch;
+   /** While the land is only sketched. */
+   private Sketch rough;
    private final float[] steep = new float[1024];
    private final float[] gentle = new float[1024];
    private final Map<Block, Optional<BlockState>> loose = new IdentityHashMap<>();
-   private static final int LOOKS_VERSION = 13;
+   private static final int LOOKS_VERSION = 15;
    private static final int SAVED = 6;
    private boolean real;
    private final Int2IntOpenHashMap lit = new Int2IntOpenHashMap();
@@ -99,6 +106,11 @@ public final class LandTiles implements AutoCloseable {
 
    private static boolean stony(BlockState s) {
       return s.is(BlockTags.SNOW) || s.getSoundType() == net.minecraft.world.level.block.SoundType.STONE || s.getSoundType() == net.minecraft.world.level.block.SoundType.DEEPSLATE;
+   }
+
+   /** Rock for the trees, by what is there before scree falls on it: gravel on a cliff is no soil. Learned and asked for in the same way. */
+   private static boolean bare(Ground g) {
+      return g.drawn().length == 0 || stony(g.drawn()[0]);
    }
 
    private static boolean rock(Ground g) {
@@ -165,7 +177,8 @@ public final class LandTiles implements AutoCloseable {
       if (Files.exists(file)) {
          try {
             try (DataInputStream in = new DataInputStream(new BufferedInputStream(new GZIPInputStream(Files.newInputStream(file)), 65536))) {
-               if (in.readInt() == LOOKS_VERSION && in.readUTF().equals(mods(land))) {
+               if (in.readInt() == LOOKS_VERSION) {
+                  boolean same = in.readUTF().equals(mods(land));
                   BlockState[] states = new BlockState[in.readInt()];
                   HolderLookup<Block> blocks = land.level.holderLookup(Registries.BLOCK);
 
@@ -207,12 +220,23 @@ public final class LandTiles implements AutoCloseable {
                         some[j] = look(at[0], of[0], at[1], of[1], deep, skin, steep, in.readFloat(), in.readFloat(), in.readInt(), in.readInt());
                      }
 
+                     if (!same) {
+                        // (one of each is enough to stand in)
+                        java.util.Arrays.fill(some, 1, LOOKS, null);
+                        if (some[0] != null) {
+                           OLD.add(some[0]);
+                        }
+                     }
+
                      land.biomes.getHolder(id).ifPresent(b -> into.put(b, some));
                   }
 
-                  land.drifts.load(in);
-                  land.stands.load(in, land.biomes);
-                  Farland.LOG.info("[farland] {} biomes' looks known from before", into.size());
+                  if (same) {
+                     land.drifts.load(in);
+                     land.stands.load(in, land.biomes);
+                  }
+
+                  Farland.LOG.info("[farland] {} biomes' looks known from before{}", into.size(), same ? "" : ", with other mods: they are looked at anew");
                   return;
                }
             }
@@ -326,6 +350,28 @@ public final class LandTiles implements AutoCloseable {
       FarGround.end();
    }
 
+   /** The biomes of which nothing was known. */
+   public java.util.List<Holder<Biome>> lacking() {
+      return java.util.List.copyOf(this.lacking);
+   }
+
+   /** How much is known of a biome, from 0 to 3. */
+   public static int looked(Land land, Holder<Biome> biome) {
+      LandTiles.Look[] some = looks(land).get(biome);
+      int n = 0;
+
+      while (some != null && n < 3 && some[n] != null && !OLD.contains(some[n])) {
+         n++;
+      }
+
+      return n;
+   }
+
+   /** Whether there is a biome of which nothing at all is known yet. */
+   public boolean blank() {
+      return this.blank;
+   }
+
    public boolean unfinished() {
       return this.missing;
    }
@@ -355,9 +401,55 @@ public final class LandTiles implements AutoCloseable {
       return var4;
    }
 
+   /** Four tiles of the coarsest level as they are about, in little time. */
+   public LodTile[] sketch(int groupX, int groupZ) {
+      LodTile[] out = new LodTile[4];
+      this.missing = false;
+      this.blank = false;
+      this.lacking.clear();
+
+      try {
+         GeneratorContext ctx = this.land.open(false) ? this.land.generator.generatorContext().orElse(null) : null;
+         if (ctx == null) {
+            throw new IllegalStateException("not a FreeTerraForged world");
+         }
+
+         if (this.sketch == null) {
+            this.sketch = new Sketch();
+         }
+
+         int span = 64 << 4;
+         this.land.go();
+         FarGround.sheet(groupX * span, groupZ * span, 16, 1);
+
+         try (LookupScope cells = this.sketch.open(this.land, ctx, groupX * span, groupZ * span)) {
+            this.rough = this.sketch;
+            this.wear = null;
+
+            for (int i = 0; i < 4; i++) {
+               this.land.go();
+               LodTile t = new LodTile(4, (groupX * 2 + (i & 1)) * 32, (groupZ * 2 + (i >> 1)) * 32, 32, this.land.minY >> 4, this.land.height >> 4, this.spare[i], true);
+               this.coarse(t);
+               this.light(t);
+               this.spare[i] = out[i] = t;
+            }
+         }
+      } finally {
+         this.rough = null;
+         FarGround.end();
+      }
+
+      this.missing = false;
+      this.blank = false;
+      this.lacking.clear();
+      return out;
+   }
+
    private LodTile[] generate(int lvl, int groupX, int groupZ, boolean exact) {
       LodTile[] out = new LodTile[4];
       this.missing = false;
+      this.blank = false;
+      this.lacking.clear();
 
       try {
          if (!this.land.open(exact)) {
@@ -525,7 +617,7 @@ public final class LandTiles implements AutoCloseable {
                int c = x + z * 32;
                int wall = y + c * t.voxelsY;
                if (t.states[wall] == STONE && !this.lit.containsKey(wall)) {
-                  BlockState rock = FarGround.rockAt(t.voxelX + x << t.lvl, y + t.voxelMinY << t.lvl, t.voxelZ + z << t.lvl);
+                  BlockState rock = this.rockAt(t.voxelX + x << t.lvl, y + t.voxelMinY << t.lvl, t.voxelZ + z << t.lvl);
                   if (rock != STONE) {
                      t.states[wall] = rock;
                      t.invalidateRock(c, y);
@@ -714,6 +806,10 @@ public final class LandTiles implements AutoCloseable {
       }
    }
 
+   private BlockState rockAt(int x, int y, int z) {
+      return this.rough == null ? FarGround.rockAt(x, y, z) : this.rough.rock(x, y, z);
+   }
+
    private void coarse(LodTile t) {
       int step = 1 << t.lvl;
       int half = step >> 1;
@@ -726,6 +822,12 @@ public final class LandTiles implements AutoCloseable {
 
          int x = (t.voxelX + (col & 31) << t.lvl) + half;
          int z = (t.voxelZ + (col >> 5) << t.lvl) + half;
+         if (this.rough != null) {
+            ground[col] = this.rough.at(x, z);
+            t.biomes[col] = t.tints[col] = this.rough.biome;
+            continue;
+         }
+
          Ground g = ground[col] = FarGround.coarse(x, z);
          t.biomes[col] = t.tints[col] = this.land.biome(QuartPos.fromBlock(x), QuartPos.fromBlock(g.y()), QuartPos.fromBlock(z));
       }
@@ -756,7 +858,7 @@ public final class LandTiles implements AutoCloseable {
          for (int vy = Math.max(0, rock + 1); vy < top; vy++) {
             int d = g.y() - (vy + t.voxelMinY << t.lvl) - (step - 1);
             set(
-               t, col, vy, d >= g.drawn().length || d < 0 || d >= 4 && g.drawn()[d] == STONE ? FarGround.rockAt(x, vy + t.voxelMinY << t.lvl, z) : g.drawn()[d]
+               t, col, vy, d >= g.drawn().length || d < 0 || d >= 4 && g.drawn()[d] == STONE ? this.rockAt(x, vy + t.voxelMinY << t.lvl, z) : g.drawn()[d]
             );
          }
 
@@ -765,7 +867,7 @@ public final class LandTiles implements AutoCloseable {
          this.steep[col] = this.wear == null ? slope[col] * 0.6F : this.wear.steep(cx, cz);
          this.gentle[col] = this.wear == null ? this.steep[col] : this.wear.gentlest(cx, cz);
          boolean dry = g.top() <= g.y();
-         boolean white = dry && this.land.drifts.white(x, g.y(), z, this.steep[col], south(ground, col, step), cover.is(Blocks.SNOW_BLOCK) && slope[col] < 1.4F, step);
+         boolean white = this.rough != null ? dry && cover.is(Blocks.SNOW_BLOCK) : dry && this.land.drifts.white(x, g.y(), z, this.steep[col], south(ground, col, step), cover.is(Blocks.SNOW_BLOCK) && slope[col] < 1.4F, step);
          if (dry && white && !cover.is(BlockTags.SNOW) && !cover.is(BlockTags.ICE)) {
             cover = Blocks.SNOW_BLOCK.defaultBlockState();
          } else if (dry && !white && cover.is(Blocks.SNOW_BLOCK)) {
@@ -777,7 +879,7 @@ public final class LandTiles implements AutoCloseable {
 
             // what the snow leaves bare is rock, unless it is flat
             cover = d < g.drawn().length ? g.drawn()[d] : STONE;
-            cover = slope[col] < 0.35F && cover.is(BlockTags.DIRT) ? Blocks.GRASS_BLOCK.defaultBlockState() : FarGround.rockAt(x, g.y(), z);
+            cover = slope[col] < 0.35F && cover.is(BlockTags.DIRT) ? Blocks.GRASS_BLOCK.defaultBlockState() : this.rockAt(x, g.y(), z);
          }
 
          set(t, col, top, cover);
@@ -823,11 +925,12 @@ public final class LandTiles implements AutoCloseable {
       int base = (sea >> t.lvl) - t.voxelMinY;
       Holder<Biome> berg = null;
       Holder<Biome>[] above = new Holder[1024];
+      byte[] floes = this.rough == null ? null : new byte[256];
 
       for (int col = 0; col < 1024; col++) {
          if (ground[col].y() <= sea + 2) {
             int four = col & -100;
-            Holder<Biome> b = above[four];
+            Holder<Biome> b = this.rough == null ? above[four] : t.biomes[col];
             if (b == null) {
                above[four] = b = this.land.biome(x0 + ((four & 31) + 2 << t.lvl) >> 2, sea >> 2, z0 + ((four >> 5) + 2 << t.lvl) >> 2);
             }
@@ -839,14 +942,22 @@ public final class LandTiles implements AutoCloseable {
 
                int x = x0 + ((col & 31) << t.lvl) + step / 2;
                int z = z0 + (col >> 5 << t.lvl) + step / 2;
-               if (this.land.ice.sheet(b, x, z)) {
+               if (this.rough != null) {
+                  // (one place stands for four)
+                  x &= -32;
+                  z &= -32;
+                  int in = (x >> 5 & 15) + (z >> 5 & 15) * 16;
+                  floes[in] = floes[in] == 0 ? (byte)(this.land.ice.sheet(b, x + 16, z + 16) ? 1 : 2) : floes[in];
+               }
+
+               if (this.rough != null ? floes[(x >> 5 & 15) + (z >> 5 & 15) * 16] == 1 : this.land.ice.sheet(b, x, z)) {
                   this.freeze(t, col, base, sea + 3, Blocks.PACKED_ICE.defaultBlockState());
                }
             }
          }
       }
 
-      if (berg != null) {
+      if (berg != null && this.rough == null) {
          int[] n = new int[1024];
          int[] high = new int[1024];
          BlockState[] states = new BlockState[1024];
@@ -1085,7 +1196,7 @@ public final class LandTiles implements AutoCloseable {
             n++;
          }
 
-         if (n < LOOKS && (col & 7) == 4 && (col >> 5 & 7) == 4) {
+         if (this.rough == null && n < LOOKS && (col & 7) == 4 && (col >> 5 & 7) == 4) {
             this.land.learn(t.biomes[col], x0 >> 4, z0 >> 4);
             this.missing = this.missing | (n < 3 && this.land.learning(t.biomes[col]));
          }
@@ -1111,7 +1222,7 @@ public final class LandTiles implements AutoCloseable {
                } else if (stony(skin) && !loose) {
                   // an outcrop, but not in a meadow: there it is one block, and here it would be a big one
                   if (!rock && want * 4 >= cliff * 3) {
-                     set(t, col, top, FarGround.rockAt(x0 + (step >> 1), g.y(), z0 + (step >> 1)));
+                     set(t, col, top, this.rockAt(x0 + (step >> 1), g.y(), z0 + (step >> 1)));
                   }
                } else if (loose || !rock && (skin.is(BlockTags.DIRT) || skin.is(Blocks.PACKED_MUD) || skin.is(BlockTags.SAND) || skin.hasProperty(SlabBlock.TYPE))) {
                   set(t, col, top, skin.is(Blocks.DIRT) ? Blocks.GRASS_BLOCK.defaultBlockState() : skin);
@@ -1132,7 +1243,7 @@ public final class LandTiles implements AutoCloseable {
             int bushes = 0;
             BlockState bush = null;
             int gentle = (int)Math.min(255.0F, this.gentle[col] * 100.0F);
-            float share = wet || this.real ? -1.0F : this.land.stands.share(t.biomes[col], gentle, hard == 1);
+            float share = wet || this.real ? -1.0F : this.land.stands.share(t.biomes[col], gentle, hard == 1 || bare(g));
             boolean under = share >= 0.0F && Stands.wooded(share, x0 + (step >> 1), z0 + (step >> 1), step);
 
             for (int i = 0; i < of.length; i++) {
@@ -1178,6 +1289,32 @@ public final class LandTiles implements AutoCloseable {
                t.invalidateRock(col, top);
             }
 
+            // so it is with height. A wood is a roof with air below: were one leaf in a voxel enough, it would be solid down to its ground, and
+            // hang down a cliff like a curtain
+            int[] leafy = new int[rank.length];
+            int[] logs = new int[rank.length];
+            int most = -1;
+
+            for (int i = 0; !wet && !this.real && wood && i < of.length; i++) {
+               short[] at = of[i] == null ? new short[0] : of[i].over[places[i]];
+
+               for (int k = 0; k < at.length; k++) {
+                  int vy = (floor + at[k] >> t.lvl) - t.voxelMinY - base;
+                  if (vy >= 0 && vy < rank.length) {
+                     BlockState s = of[i].states[places[i]][k];
+                     if (s.getBlock() instanceof LeavesBlock) {
+                        if (++leafy[vy] > (most < 0 ? 0 : leafy[most]) || most >= 0 && leafy[vy] == leafy[most] && vy > most) {
+                           most = vy;
+                        }
+                     } else if (Woods.big(s)) {
+                        logs[vy]++;
+                     }
+                  }
+               }
+            }
+
+            float enough = 0.25F * of.length * step;
+
             for (int i = 0; i < of.length; i++) {
                LandTiles.Look look = of[i];
                if (look == null) {
@@ -1193,6 +1330,11 @@ public final class LandTiles implements AutoCloseable {
                   BlockState s = look.states[c][k];
                   int vy = (floor + over[k] >> t.lvl) - t.voxelMinY;
                   int r = low && frozen(s, own) ? 0 : Woods.rank(s);
+                  if (wood && !wet && vy >= base && vy - base < rank.length && vy - base != most && Woods.big(s)
+                     && (s.getBlock() instanceof LeavesBlock ? leafy : logs)[vy - base] < enough) {
+                     continue;
+                  }
+
                   if (r > 2 && !s.is(Blocks.DIRT) && (wood || !Woods.big(s)) && (r == 3 || s.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) && vy >= base && vy - base < rank.length) {
                      r = s.getBlock() instanceof LeavesBlock ? 4 : 3;
                      if ((vy != base || over[k] >= step / 2 || under && s.getBlock() instanceof LeavesBlock) && r > rank[vy - base]) {
@@ -1226,6 +1368,8 @@ public final class LandTiles implements AutoCloseable {
          }
       } else {
          this.missing = true;
+         this.blank = true;
+         this.lacking.add(t.biomes[col]);
          this.land.learn(t.biomes[col], x0 >> 4, z0 >> 4);
       }
    }
@@ -1266,7 +1410,7 @@ public final class LandTiles implements AutoCloseable {
       boolean[] bare = new boolean[256];
 
       for (int c = 0; c < 256; c++) {
-         bare[c] = ground[c].drawn().length == 0 || stony(ground[c].drawn()[0]);
+         bare[c] = bare(ground[c]);
       }
 
       this.land.stands.learn(biomes, ground, things, Stands.gentlest(steep), bare);
@@ -1277,24 +1421,38 @@ public final class LandTiles implements AutoCloseable {
       this.land.open(true);
 
       try {
-         if (some[0] == null || !known(some, cx, cz) && this.within(biome, cx, cz)) {
-            Ground[] ground = new Ground[256];
+         // what is built somewhere does not grow there: beside it, then
+         for (int i = 0; i < 9; i++) {
+            int x = cx + new int[]{0, 2, -2, 0, 0, 5, -5, 0, 0}[i];
+            int z = cz + new int[]{0, 0, 0, 2, -2, 0, 0, 5, -5}[i];
+            if (!this.land.builds.built(x, z)) {
+               if (some[0] == null && i == 0 || !(some[0] != null && known(some, x, z)) && this.within(biome, x, z)) {
+                  this.study(some, x, z);
+                  return;
+               }
 
-            for (int i = 0; i < 256; i++) {
-               ground[i] = FarGround.at((cx << 4) + (i & 15), (cz << 4) + (i >> 4));
+               if (some[0] != null) {
+                  return;
+               }
             }
-
-            Woods.Things things = this.land.woods.done(cx, cz);
-            byte[] steep = this.land.steep(cx, cz);
-            this.land.drifts.learn(cx, cz, ground, things, steep);
-            this.stand(cx, cz, ground, things, steep);
-            LandTiles.Look look = of(ground, things, steep, cx, cz);
-            keep(some, look);
-            return;
          }
       } finally {
          FarGround.end();
       }
+   }
+
+   private void study(LandTiles.Look[] some, int cx, int cz) {
+      Ground[] ground = new Ground[256];
+
+      for (int i = 0; i < 256; i++) {
+         ground[i] = FarGround.at((cx << 4) + (i & 15), (cz << 4) + (i >> 4));
+      }
+
+      Woods.Things things = this.land.woods.done(cx, cz);
+      byte[] steep = this.land.steep(cx, cz);
+      this.land.drifts.learn(cx, cz, ground, things, steep);
+      this.stand(cx, cz, ground, things, steep);
+      keep(some, of(ground, things, steep, cx, cz));
    }
 
    private boolean within(Holder<Biome> biome, int cx, int cz) {
@@ -1325,6 +1483,11 @@ public final class LandTiles implements AutoCloseable {
 
    private static void keep(LandTiles.Look[] some, LandTiles.Look look) {
       synchronized (some) {
+         if (some[0] != null && OLD.contains(some[0])) {
+            some[0] = look;
+            return;
+         }
+
          for (int i = 0; i < LOOKS; i++) {
             if (some[i] == null) {
                some[i] = look;
@@ -1337,7 +1500,7 @@ public final class LandTiles implements AutoCloseable {
    private void remember(LodTile t, int cx, int cz, Ground[] ground, Woods.Things things) {
       Holder<Biome> b = this.land.biome((cx << 2) + 2, ground[136].y() >> 2, (cz << 2) + 2);
       LandTiles.Look[] some = this.looks.computeIfAbsent(b, k -> new LandTiles.Look[LOOKS]);
-      if (!known(some, cx, cz) && this.within(b, cx, cz)) {
+      if (!known(some, cx, cz) && !this.land.builds.built(cx, cz) && this.within(b, cx, cz)) {
          keep(some, of(ground, things, this.land.steep(cx, cz), cx, cz));
       }
    }

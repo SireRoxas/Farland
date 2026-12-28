@@ -41,7 +41,7 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
 public final class VoxySession {
-   private static final int FILE_VERSION = 17;
+   private static final int FILE_VERSION = 18;
    private static final int REPLAN_DISTANCE = 64;
    private static final int RULE_CHECK_INTERVAL_TICKS = 40;
    private static final double TURN_REPRIORITIZE_DOT = 0.966;
@@ -109,7 +109,34 @@ public final class VoxySession {
    private static final long UNSEEN = 2199023255552L;
    private static final long FINE = 68719476736L;
    private volatile int[] shown;
+   private volatile Thread checker;
    private final LongOpenHashSet rough = new LongOpenHashSet();
+   /** Near land that was made before anything was known of its biomes. It is made again as soon as they are known. */
+   private final java.util.concurrent.ConcurrentLinkedQueue<VoxySession.Bare> bare = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+   private record Bare(VoxySession.Job job, List<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> lacks, long at) {
+      /** All its biomes are known, or some of them and the others are long in coming. */
+      boolean ready(Land land) {
+         int known = 0;
+
+         for (var biome : this.lacks) {
+            known += LandTiles.looked(land, biome) > 0 ? 1 : 0;
+         }
+
+         return known == this.lacks.size() || known > 0 && System.nanoTime() - this.at > 1500000000L;
+      }
+   }
+
+   /** Made once, but with biomes in it that were not known well yet. */
+   private final LongOpenHashSet tried = new LongOpenHashSet();
+   /** The farthest land is sketched first: see Sketch. */
+   private static final boolean SKETCH = Integer.getInteger("farland.sketch", 64) > 0;
+   private static final long EARLY = 8L;
+   /** Sketched land farther than some 8000 blocks away waits until all that is near has its trees and its full detail. */
+   private static final long FAR = 64000L;
+   /** Jobs from here on make only better what is far away, or are for what is not seen at all. */
+   private static final long CALM = 1649267441664L;
+   private static final long SOON = 68719476736L;
 
    VoxySession(Land view, WorldEngine engine, Path doneFile, FarConfig config, BooleanSupplier canWrite) {
       this.view = view;
@@ -132,9 +159,11 @@ public final class VoxySession {
       this.loadDone();
       this.checkDecoration();
       int threadCount = config.resolvedThreadCount();
+      Land.helpers = Math.clamp(threadCount / 2, 1, 4);
 
       for (int i = 0; i < threadCount; i++) {
-         Thread thread = new Thread(this::work, "farland-" + i);
+         int number = i;
+         Thread thread = new Thread(() -> this.work(number), "farland-" + i);
          thread.setDaemon(true);
          thread.setPriority(1);
          this.workers.add(thread);
@@ -163,6 +192,8 @@ public final class VoxySession {
          if (!moved && !ruleChanged) {
             int px = (int)x;
             int pz = (int)z;
+            this.view.eyeX = x;
+            this.view.eyeZ = z;
             this.housekeep(() -> {
                try {
                   this.reprioritizeQueue(px, pz, lookX, lookZ, cosHalfCone);
@@ -178,6 +209,8 @@ public final class VoxySession {
          } else {
             this.planX = x;
             this.planZ = z;
+            this.view.eyeX = x;
+            this.view.eyeZ = z;
             this.lastReach = (int[])current.reach().clone();
             this.shown = current.shown();
             VoxyDetailRule plannedRule = current;
@@ -214,6 +247,8 @@ public final class VoxySession {
       synchronized (this.done) {
          this.done.clear();
          this.rough.clear();
+         this.tried.clear();
+         this.bare.clear();
          this.dirty = true;
       }
 
@@ -278,6 +313,7 @@ public final class VoxySession {
 
       if (lost > 0) {
          Farland.LOG.info("[farland] {} of {} groups of tiles were not saved last time and are drawn again.", lost, keys.length);
+         this.replan();
       }
    }
 
@@ -295,6 +331,24 @@ public final class VoxySession {
             }
 
             section.release();
+            for (int cell = 0; at >= 0 && cell < 16; cell++) {
+               int top = -1;
+
+               for (int c = 0; c < 64; c++) {
+                  int col = ((cell >> 2) * 8 + (c >> 3)) * 32 + (cell & 3) * 8 + (c & 7);
+                  int y = 31;
+
+                  while (y > top && Mapper.isAir(data[y << 10 | col])) {
+                     y--;
+                  }
+
+                  top = Math.max(top, y);
+               }
+
+               // (what lies below the uppermost section with anything in it does not matter much: its bottom, then)
+               VoxyNear.raiseFine(tileX * 4 + (cell & 3), tileZ * 4 + (cell >> 2), sy * 512 + (top + 1) * 16);
+            }
+
             if (at >= 0) {
                VoxyNear.raise(4, tileX, tileZ, sy * 512 + ((at >> 10) + 1) * 16);
                return;
@@ -306,8 +360,20 @@ public final class VoxySession {
    private void plan(int x, int z, double lookX, double lookZ, double cosHalfCone, VoxyDetailRule rule) {
       if (!this.checked) {
          this.checked = true;
-         this.checkDone();
-         VoxyNear.ready();
+         // with much explored land it takes a while, and nothing has to wait for it
+         this.checker = new Thread(() -> {
+            try {
+               this.checkDone();
+               VoxyNear.ready();
+            } catch (RuntimeException e) {
+               if (!this.stopped) {
+                  Farland.LOG.error("[farland] Failed to look through the saved tiles", e);
+               }
+            }
+         }, "farland-check");
+         this.checker.setDaemon(true);
+         this.checker.setPriority(1);
+         this.checker.start();
       }
 
       if (this.realUnknown) {
@@ -323,6 +389,7 @@ public final class VoxySession {
          }
       }
 
+      this.bare.removeIf(b -> this.away(b.job) > 1500.0);
       List<VoxySession.Job> jobs;
       synchronized (this.done) {
          jobs = planJobs(x, z, lookX, lookZ, cosHalfCone, rule, this.done, this.inFlight);
@@ -760,6 +827,17 @@ public final class VoxySession {
       return reach != null && job.lvl == 1 && this.away(job) + 182.0 < (double)reach[0] * 0.9;
    }
 
+   /**
+    * How much later land with guessed trees gets its real ones. Close by they are seen best: there it is the turn of the land itself, by its
+    * distance. Farther out all that is in sight is first there at all.
+    */
+   private long wait(VoxySession.Job job) {
+      if (this.covered(job)) {
+         return 5497558138880L;
+      }
+      return this.away(job) < 700.0 && !this.unseen(job) ? 0L : 1099511627776L;
+   }
+
    private double away(VoxySession.Job job) {
       int span = 64 << level(job.lvl);
       return Math.hypot(((double)job.groupX + 0.5) * (double)span - this.planX, ((double)job.groupZ + 0.5) * (double)span - this.planZ);
@@ -783,6 +861,26 @@ public final class VoxySession {
 
          for (int i = 0; i < jobs.size(); i++) {
             VoxySession.Job job = jobs.get(i);
+            long first = this.first(job);
+            if (first < job.priority) {
+               jobs.set(i, new VoxySession.Job(job.lvl, job.groupX, job.groupZ, first));
+               any = true;
+               continue;
+            }
+
+            if (SKETCH && job.lvl == 4 && job.priority >= 0L && !this.rough.contains(key(4, job.groupX, job.groupZ))) {
+               // a sketch of the horizon takes next to nothing: it is there before all but what is right here
+               jobs.set(i, new VoxySession.Job(4, job.groupX, job.groupZ, Math.min(job.priority, SOON - 1L) / EARLY));
+               any = true;
+               continue;
+            }
+
+            if (SKETCH && job.lvl == 4 && job.priority >= FAR && job.priority < SOON) {
+               jobs.set(i, new VoxySession.Job(4, job.groupX, job.groupZ, whole(job.priority)));
+               any = true;
+               continue;
+            }
+
             if (job.priority >= 0L && job.priority < 1099511627776L && this.unseen(job)) {
                jobs.set(i, job = new VoxySession.Job(job.lvl, job.groupX, job.groupZ, job.priority + 2199023255552L));
                any = true;
@@ -794,7 +892,7 @@ public final class VoxySession {
             }
 
             if (job.lvl == 1 && job.priority >= 0L && (job.priority & 1099511627776L) == 0L && this.rough.contains(key(1, job.groupX, job.groupZ))) {
-               jobs.set(i, new VoxySession.Job(1, job.groupX, job.groupZ, job.priority + 1099511627776L + (this.covered(job) ? 4398046511104L : 0L)));
+               jobs.set(i, new VoxySession.Job(1, job.groupX, job.groupZ, job.priority + this.wait(job)));
                any = true;
             }
          }
@@ -807,11 +905,56 @@ public final class VoxySession {
       }
    }
 
-   private void work() {
+   /**
+    * What is seen from right here comes before most of the horizon, from coarse to fine. (A sketch has its distance in blocks for a priority: this
+    * land has its turn when the sketches have got that far.)
+    */
+   private long first(VoxySession.Job job) {
+      if (!SKETCH || job.priority < 0L || job.lvl > 2 || this.rough.contains(key(job.lvl, job.groupX, job.groupZ)) || this.tried.contains(key(job.lvl, job.groupX, job.groupZ)) || this.unseen(job)) {
+         return job.priority;
+      }
+
+      // (as far as it counts for: land behind counts as farther away)
+      long far = (job.priority >> 3) - LEVEL_LEAD[job.lvl] + LEVEL_LEAD[4];
+      return far < NEAR[job.lvl] ? Math.min(job.priority, TURN[job.lvl] + Math.max(0L, far)) : job.priority;
+   }
+
+   private static final long[] NEAR = new long[]{130L, 400L, 700L};
+   private static final long[] TURN = new long[]{3500L, 2000L, 1200L};
+
+   private static long whole(long priority) {
+      return priority < FAR ? priority : CALM + priority;
+   }
+
+   /**
+    * Whether this thread is to rest: what is near is there in full detail and the horizon is sketched, so that what is left only makes better what
+    * is far away. A third of the threads does that, and leaves the processor to the game. (Suggested by Arona74.)
+    */
+   private boolean rests(int number) {
+      if (number < Math.max(1, (this.workers.size() + 1) / 3)) {
+         return false;
+      }
+
+      VoxySession.Job next = this.queue.peek();
+      return next != null && next.priority >= CALM;
+   }
+
+   private void work(int number) {
       try (LandTiles gen = new LandTiles(this.view).withBiomeBlend(this.biomeBlend).withTrees(this.trees)) {
          VoxyWriter writer = new VoxyWriter(this.engine);
 
          while (!this.stopped) {
+            if (this.rests(number)) {
+               Thread.sleep(200L);
+               continue;
+            }
+
+            for (VoxySession.Bare b : this.bare) {
+               if (b.ready(this.view) && this.bare.remove(b)) {
+                  this.queue.add(b.job);
+               }
+            }
+
             VoxySession.Job job = this.queue.poll();
             if (job == null) {
                job = this.queue.poll(2L, TimeUnit.SECONDS);
@@ -834,7 +977,9 @@ public final class VoxySession {
                   }
 
                   // (zoomed in there is something to be seen already, and it is not to lose its trees for a while)
-                  quick = job.lvl == 1 && job.priority >= 0L && !this.rough.contains(key);
+                  // Nor where the land is there with its own trees, if in bigger blocks: a guess at them must not take their place.
+                  quick = (job.lvl == 1 && job.priority >= 0L && !this.done.contains(key(5, job.groupX >> 1, job.groupZ >> 1)) || job.lvl == 4 && SKETCH)
+                     && !this.rough.contains(key);
                }
 
                this.busy.incrementAndGet();
@@ -846,7 +991,8 @@ public final class VoxySession {
 
                try {
                   long start = System.nanoTime();
-                  LodTile[] group = exact ? gen.generateTrees(2, job.groupX, job.groupZ) : gen.generateGroup(job.lvl, job.groupX, job.groupZ, quick);
+                  LodTile[] group = exact ? gen.generateTrees(2, job.groupX, job.groupZ)
+                     : (quick && job.lvl == 4 ? gen.sketch(job.groupX, job.groupZ) : gen.generateGroup(job.lvl, job.groupX, job.groupZ, quick));
                   long generated = System.nanoTime();
 
                   while (!this.canWrite.getAsBoolean() && !this.stopped) {
@@ -859,14 +1005,33 @@ public final class VoxySession {
                   }
 
                   long ready = System.nanoTime();
-                  writer.writeGroup(group);
+                  // its trees are not known yet: the coarser land that is there may have some, and a bare patch must not take its place
+                  if (!quick || job.lvl != 1 || !gen.blank() || !writer.hold(group)) {
+                     writer.writeGroup(group);
+                  }
+
                   this.writeNanos.addAndGet(System.nanoTime() - ready);
                   this.waitingNanos.addAndGet(ready - generated);
                   this.generateNanos.addAndGet(generated - start);
                   this.tilesDone.addAndGet(4L);
                   this.chunksDone.addAndGet(16L << 2 * level(job.lvl));
                   if (gen.unfinished()) {
-                     again = new VoxySession.Job(job.lvl, job.groupX, job.groupZ, Math.max(0L, job.priority) + 12000L);
+                     synchronized (this.done) {
+                        this.tried.add(key);
+                     }
+
+                     if (gen.blank() && (job.lvl == 1 || job.lvl == 2) && job.priority >= 0L && job.priority < 4000L) {
+                        this.bare.add(new VoxySession.Bare(job, gen.lacking(), System.nanoTime()));
+                     } else {
+                        again = new VoxySession.Job(job.lvl, job.groupX, job.groupZ, Math.max(0L, job.priority) + 12000L);
+                     }
+                  } else if (quick && job.lvl == 4) {
+                     synchronized (this.done) {
+                        this.rough.add(key);
+                     }
+
+                     // the land itself comes when it would have come without a sketch
+                     again = new VoxySession.Job(4, job.groupX, job.groupZ, job.priority >= 0L && job.priority < SOON ? whole(job.priority * EARLY) : job.priority);
                   } else if (quick) {
                      synchronized (this.done) {
                         this.rough.add(key);
@@ -876,7 +1041,7 @@ public final class VoxySession {
                         job.lvl,
                         job.groupX,
                         job.groupZ,
-                        Math.max(0L, job.priority) % 1099511627776L + 1099511627776L + (this.covered(job) ? 4398046511104L : 0L)
+                        Math.max(0L, job.priority) % 1099511627776L + this.wait(job)
                      );
                   } else {
                      synchronized (this.done) {
@@ -889,13 +1054,14 @@ public final class VoxySession {
                      }
                   }
                } catch (Throwable var40) {
-                  if (this.view.over() && !(var40 instanceof VirtualMachineError)) {
+                  if (this.view.over() && (!(var40 instanceof VirtualMachineError) || var40 instanceof StackOverflowError)) {
                      break;
                   }
 
                   this.failedGroups.incrementAndGet();
                   Farland.LOG.error("[farland] Failed generating LOD {} group ({}, {})", new Object[]{job.lvl, job.groupX, job.groupZ, var40});
-                  if (var40 instanceof VirtualMachineError err) {
+                  // (a method that calls itself without end is a mistake in one place: the thread can go on)
+                  if (var40 instanceof VirtualMachineError err && !(var40 instanceof StackOverflowError)) {
                      throw err;
                   }
                } finally {
@@ -923,6 +1089,12 @@ public final class VoxySession {
       }
    }
 
+   private int sketched(int lvl) {
+      synchronized (this.done) {
+         return (int)this.rough.longStream().filter(k -> k >>> 60 == (long)lvl).count();
+      }
+   }
+
    String status() {
       int[] perLevel = new int[6];
       synchronized (this.done) {
@@ -944,7 +1116,7 @@ public final class VoxySession {
       double divisor = 1000000.0 * (double)Math.max(1L, tiles);
       String failedPart = failed > 0L ? ", failed " + failed : "";
       return String.format(
-         "depth from %.0f, real tiles %d, zoomed in on %d, queued %d, busy %d/%d, done groups l0..l4 %d/%d/%d/%d/%d, quick %d%s, trees %d, %.1f eff chunks/s, gen %.2f, wait %.2f, write %.2f ms/tile",
+         "depth from %.0f, real tiles %d, zoomed in on %d, queued %d, busy %d/%d, done groups l0..l4 %d/%d/%d/%d/%d, quick %d, sketched %d%s, trees %d, %.1f eff chunks/s, gen %.2f, wait %.2f, write %.2f ms/tile",
          VoxyNear.last,
          VoxyReal.shown(),
          this.zoomed.size(),
@@ -956,7 +1128,8 @@ public final class VoxySession {
          perLevel[2],
          perLevel[3],
          perLevel[4],
-         this.rough.size(),
+         this.sketched(1),
+         this.sketched(4),
          failedPart,
          perLevel[5],
          (double)chunks / secs,
@@ -988,7 +1161,7 @@ public final class VoxySession {
          Files.createDirectories(this.doneFile.getParent());
 
          try (DataOutputStream out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
-            out.writeInt(17);
+            out.writeInt(FILE_VERSION);
             out.writeLong(this.seed);
             out.writeBoolean(this.real.complete);
             out.writeInt(keys.length);
@@ -1028,7 +1201,9 @@ public final class VoxySession {
             try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(this.doneFile)))) {
                int version = in.readInt();
                if ((
-                     version == 17
+                     version == FILE_VERSION
+                        || version == 17
+                        || version == 16
                         || version == 5
                         || version == 6
                         || version == 7
@@ -1042,7 +1217,7 @@ public final class VoxySession {
                         || version == 15
                   )
                   && in.readLong() == this.seed) {
-                  boolean current = version == 17;
+                  boolean current = version == FILE_VERSION;
                   this.realUnknown = !current;
                   this.real.complete = in.readBoolean();
                   int doneCount = in.readInt();
@@ -1121,6 +1296,11 @@ public final class VoxySession {
       this.housekeeping.shutdown();
 
       try {
+         Thread check = this.checker;
+         if (check != null) {
+            check.join(10000L);
+         }
+
          this.housekeeping.awaitTermination(10L, TimeUnit.SECONDS);
       } catch (InterruptedException var4) {
          Thread.currentThread().interrupt();

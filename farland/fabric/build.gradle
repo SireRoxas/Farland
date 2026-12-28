@@ -1,7 +1,7 @@
 // Farland for Fabric: ../src with the classes in src/ in place of the ones of the same name. Needs the jars named in README.md.
 plugins { id 'fabric-loom' version '1.10-SNAPSHOT' }
 
-version = '0.7.1'
+version = '0.7.3'
 base { archivesName = 'farland-fabric' }
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 

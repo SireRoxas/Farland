@@ -98,7 +98,6 @@ public final class VoxyReal {
    private static int last = -1;
    static final String SHARED = "layout(binding = 21, std140) uniform FarlandReal {\n    ivec4 farlandFrom;\n    uvec4 farlandSolid[32];\n    uvec4 farlandClear[32];\n};\n#ifdef TRANSLUCENT\n#define farlandTiles farlandClear\n#else\n#define farlandTiles farlandSolid\n#endif\n\n";
    static final String LEAVE_OUT = "layout(binding = 21, std140) uniform FarlandReal {\n    ivec4 farlandFrom;\n    uvec4 farlandSolid[32];\n    uvec4 farlandClear[32];\n};\n#ifdef TRANSLUCENT\n#define farlandTiles farlandClear\n#else\n#define farlandTiles farlandSolid\n#endif\n\nbool farlandLeftOut(uvec2 at) {\n    uint lvl = getLoDLevel(at);\n    if (lvl > 2u) return false;\n    ivec2 from = (getLoDPosition(at).xz << lvl) - farlandFrom.xy;\n    int size = 1 << lvl;\n    if (any(lessThan(from, ivec2(0))) || any(greaterThan(from + size, ivec2(64)))) return false;\n    for (int z = 0; z < size; z++) {\n        for (int x = 0; x < size; x++) {\n            uint bit = uint(from.x + x + (from.y + z) * 64);\n            if ((farlandTiles[bit >> 7u][(bit >> 5u) & 3u] & (1u << (bit & 31u))) == 0u) return false;\n        }\n    }\n    return true;\n}\n\n";
-   private static final String VERTEX = "#version 450 core\nlayout(location = 0) in vec3 pos;\nlayout(location = 1) in vec4 colour;\nlayout(location = 2) in vec2 tex;\nlayout(location = 3) in vec2 light;\nlayout(location = 0) uniform mat4 view;\nlayout(location = 1) uniform vec3 from;\nlayout(location = 3) uniform vec3 part;\nlayout(location = 2) uniform vec3 curve;\nlayout(location = 0) out vec4 tint;\nlayout(location = 1) out vec2 uv;\nlayout(location = 2) out flat int kind;\nlayout(binding = 1) uniform sampler2D lights;\n%s\nvoid main() {\n    vec2 l = vec2(mod(light.x, 256.0), mod(light.y, 256.0));\n    kind = int(light.y) / 256;\n    tint = vec4(colour.rgb * textureLod(lights, clamp(l / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0).rgb, colour.a);\n    uv = tex;\n    gl_Position = view * vec4(farlandBend((from + pos) - part, vec2(0), curve.xy, curve.z), 1.0);\n}\n";
    private static final String FRAGMENT = "#version 450 core\nlayout(location = 0) in vec4 tint;\nlayout(location = 1) in vec2 uv;\nlayout(location = 2) in flat int kind;\nlayout(binding = 0) uniform sampler2D blocks;\nlayout(location = 0) out vec4 colour;\nvoid main() {\n    vec4 c = kind == 2 ? textureLod(blocks, uv, 0.0) : texture(blocks, uv);\n    if (kind == 1 && c.a < 0.5 || kind == 2 && c.a < 0.1) discard;\n    // the lowest bits tell Voxy that this has its shadows already\n    colour = kind == 3 ? c * tint : vec4(c.rgb * tint.rgb, 1.0 / 255.0);\n}\n";
    private static volatile boolean complained;
 
@@ -375,6 +374,106 @@ public final class VoxyReal {
          return id;
       }
    }
+   private static int own;
+   private static int ownColour;
+   private static int ownDepth;
+   private static int ownWide;
+   private static int ownTall;
+   private static int layer;
+   private static int nothing;
+   /** How far away something is, from its own depth. */
+   private static final String AWAY = "float away(float depth, vec2 range) {\n    return range.x * range.y / (range.y - depth * (range.y - range.x));\n}\n";
+
+   /**
+    * Real blocks are drawn apart from the rest, with a depth of their own that spans no more than they do. In Voxy's a block 20,000 blocks away is
+    * no farther than the one behind it: their faces came through each other.
+    */
+   private static void target(int width, int height) {
+      if (own != 0 && ownWide == width && ownTall == height) {
+         return;
+      }
+
+      if (own != 0) {
+         GL30.glDeleteFramebuffers(own);
+         GL11.glDeleteTextures(ownColour);
+         GL11.glDeleteTextures(ownDepth);
+      }
+
+      own = GL45.glCreateFramebuffers();
+      ownColour = GL45.glCreateTextures(3553);
+      GL45.glTextureStorage2D(ownColour, 1, 32856, width, height);
+      ownDepth = GL45.glCreateTextures(3553);
+      GL45.glTextureStorage2D(ownDepth, 1, 36012, width, height);
+      for (int t : new int[]{ownColour, ownDepth}) {
+         GL45.glTextureParameteri(t, 10241, 9728);
+         GL45.glTextureParameteri(t, 10240, 9728);
+      }
+
+      GL45.glNamedFramebufferTexture(own, 36064, ownColour, 0);
+      GL45.glNamedFramebufferTexture(own, 36096, ownDepth, 0);
+      if (GL45.glCheckNamedFramebufferStatus(own, 36160) != 36053) {
+         throw new IllegalStateException("no picture for real blocks");
+      }
+
+      ownWide = width;
+      ownTall = height;
+   }
+
+   /** The nearest and the farthest that is drawn. */
+   private static float[] range(Viewport<?> view) {
+      double near = Double.MAX_VALUE;
+      double far = 0.0;
+      double high = Math.max(Math.abs(view.cameraY - 1024.0), Math.abs(view.cameraY + 128.0));
+
+      for (long[] at : SHOWN_AT) {
+         double dx = Math.abs((double)at[0] * 32.0 + 16.0 - view.cameraX);
+         double dz = Math.abs((double)at[1] * 32.0 + 16.0 - view.cameraZ);
+         // (straight ahead is less far than on the way there: half of it at the edge of the widest view)
+         near = Math.min(near, Math.hypot(Math.max(0.0, dx - 16.0), Math.max(0.0, dz - 16.0)));
+         far = Math.max(far, Math.hypot(Math.hypot(dx + 16.0, dz + 16.0), high));
+      }
+
+      return new float[]{(float)Math.max(4.0, near * 0.5), (float)(far + 64.0)};
+   }
+
+   private static void lay(Viewport<?> view, float[] range, int[] port, boolean zeroToOne) {
+      if (layer == 0) {
+         int id = GL20.glCreateProgram();
+         GL20.glAttachShader(id, shader(35633, "#version 450 core\nvoid main() {\n    gl_Position = vec4(vec2(gl_VertexID & 1, gl_VertexID >> 1) * 4.0 - 1.0, 0.0, 1.0);\n}\n"));
+         GL20.glAttachShader(id, shader(35632, "#version 450 core\nlayout(binding = 0) uniform sampler2D colours;\nlayout(binding = 2) uniform sampler2D own;\nlayout(location = 4) uniform vec4 range;\nlayout(location = 5) uniform vec2 corner;\nlayout(location = 6) uniform vec3 depth;\nlayout(location = 0) out vec4 colour;\n" + AWAY + """
+            void main() {
+                ivec2 at = ivec2(gl_FragCoord.xy - corner);
+                float d = texelFetch(own, at, 0).r;
+                if (d >= 1.0) discard;
+                colour = texelFetch(colours, at, 0);
+                // the depth it has among all else
+                float w = away(d, range.xy);
+                float z = depth.y / w - depth.x;
+                gl_FragDepth = clamp(depth.z > 0.0 ? z : z * 0.5 + 0.5, 0.0, 1.0);
+            }
+            """));
+         GL20.glLinkProgram(id);
+         if (GL20.glGetProgrami(id, 35714) == 0) {
+            throw new IllegalStateException(GL20.glGetProgramInfoLog(id));
+         }
+
+         layer = id;
+         nothing = GL45.glCreateVertexArrays();
+      }
+
+      GL20.glUseProgram(layer);
+      GL30.glBindVertexArray(nothing);
+      GL45.glBindTextureUnit(0, ownColour);
+      GL45.glBindTextureUnit(2, ownDepth);
+      GL33.glBindSampler(2, 0);
+      GL11.glDepthFunc(reverse ? 518 : 515);
+      GL20.glUniform4f(4, range[0], range[1], 1.0F, 0.0F);
+      GL20.glUniform2f(5, (float)port[0], (float)port[1]);
+      Matrix4f p = new Matrix4f(view.projection);
+      GL20.glUniform3f(6, p.m22(), p.m32(), zeroToOne ? 1.0F : 0.0F);
+      GL11.glDrawArrays(4, 0, 3);
+   }
+
    public static void draw(Viewport<?> view, boolean clear) {
       if (ON && !SHOWN.isEmpty() && !broken) {
          int oldProgram = GL11.glGetInteger(35725);
@@ -386,10 +485,16 @@ public final class VoxyReal {
          boolean oldTest = GL11.glIsEnabled(2929);
          int oldFunc = GL11.glGetInteger(2932);
          int[] blend = new int[]{GL11.glGetInteger(32969), GL11.glGetInteger(32968), GL11.glGetInteger(32971), GL11.glGetInteger(32970)};
-         int[] textures = new int[2];
-         int[] samplers = new int[2];
+         int[] textures = new int[3];
+         int[] samplers = new int[3];
+         int drawn = GL11.glGetInteger(36006);
+         int read = GL11.glGetInteger(36010);
+         int[] port = new int[4];
+         GL11.glGetIntegerv(2978, port);
+         boolean oldOffset = GL11.glIsEnabled(32823);
+         float[] offsets = {GL11.glGetFloat(32824), GL11.glGetFloat(10752)};
 
-         for (int i = 0; i < 2; i++) {
+         for (int i = 0; i < 3; i++) {
             GL13.glActiveTexture(33984 + i);
             textures[i] = GL11.glGetInteger(32873);
             samplers[i] = GL11.glGetInteger(35097);
@@ -406,7 +511,10 @@ public final class VoxyReal {
                      id,
                      shader(
                         35633,
-                        "#version 450 core\nlayout(location = 0) in vec3 pos;\nlayout(location = 1) in vec4 colour;\nlayout(location = 2) in vec2 tex;\nlayout(location = 3) in vec2 light;\nlayout(location = 0) uniform mat4 view;\nlayout(location = 1) uniform vec3 from;\nlayout(location = 3) uniform vec3 part;\nlayout(location = 2) uniform vec3 curve;\nlayout(location = 0) out vec4 tint;\nlayout(location = 1) out vec2 uv;\nlayout(location = 2) out flat int kind;\nlayout(binding = 1) uniform sampler2D lights;\n%s\nvoid main() {\n    vec2 l = vec2(mod(light.x, 256.0), mod(light.y, 256.0));\n    kind = int(light.y) / 256;\n    tint = vec4(colour.rgb * textureLod(lights, clamp(l / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0).rgb, colour.a);\n    uv = tex;\n    gl_Position = view * vec4(farlandBend((from + pos) - part, vec2(0), curve.xy, curve.z), 1.0);\n}\n"
+                        "#version 450 core\nlayout(location = 0) in vec3 pos;\nlayout(location = 1) in vec4 colour;\nlayout(location = 2) in vec2 tex;\nlayout(location = 3) in vec2 light;\nlayout(location = 0) uniform mat4 view;\nlayout(location = 1) uniform vec3 from;\nlayout(location = 3) uniform vec3 part;\nlayout(location = 2) uniform vec3 curve;\n// nearest, farthest, whether this has its own depth, whether depth goes from 0 to 1 in clip space\nlayout(location = 4) uniform vec4 range;\nlayout(location = 0) out vec4 tint;\nlayout(location = 1) out vec2 uv;\nlayout(location = 2) out flat int kind;\nlayout(binding = 1) uniform sampler2D lights;\n%s\nvoid main() {\n    vec2 l = vec2(mod(light.x, 256.0), mod(light.y, 256.0));\n    kind = int(light.y) / 256;\n    tint = vec4(colour.rgb * textureLod(lights, clamp((l + %l) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)), 0.0).rgb, colour.a);\n    uv = tex;\n    gl_Position = view * vec4(farlandBend((from + pos) - part, vec2(0), curve.xy, curve.z), 1.0);\n    if (range.z > 0.0) {\n        float w = gl_Position.w;\n        gl_Position.z = range.w > 0.0 ? range.y * (w - range.x) / (range.y - range.x) : ((range.y + range.x) * w - 2.0 * range.y * range.x) / (range.y - range.x);\n    }\n}\n"
+                           // the usual Voxy asks for the middle of a step of light, the game and Neo-Voxy for the edge between two of them, that is
+                           // darker by an eighth: what is drawn here must not stand out from what Voxy draws around it
+                           .replace("%l", Voxys.NEO ? "0.0" : "8.0")
                            .replace(
                               "%s",
                               "vec3 farlandBend(vec3 p, vec2 eye, vec2 curve, float base) {\n    vec2 away = p.xz - eye;\n    float dist = length(away);\n    float beyond = dist - curve.y;\n    if (curve.x <= 0.0 || beyond <= 0.0) return p;\n    float r = max(curve.x + p.y + base, 1.0);\n    float turn = beyond / r;\n    p.y += (cos(turn) - 1.0) * r;\n    p.xz = eye + away * ((curve.y + sin(turn) * r) / dist);\n    return p;\n}\n"
@@ -417,7 +525,7 @@ public final class VoxyReal {
                      id,
                      shader(
                         35632,
-                        "#version 450 core\nlayout(location = 0) in vec4 tint;\nlayout(location = 1) in vec2 uv;\nlayout(location = 2) in flat int kind;\nlayout(binding = 0) uniform sampler2D blocks;\nlayout(location = 0) out vec4 colour;\nvoid main() {\n    vec4 c = kind == 2 ? textureLod(blocks, uv, 0.0) : texture(blocks, uv);\n    if (kind == 1 && c.a < 0.5 || kind == 2 && c.a < 0.1) discard;\n    // the lowest bits tell Voxy that this has its shadows already\n    colour = kind == 3 ? c * tint : vec4(c.rgb * tint.rgb, 1.0 / 255.0);\n}\n"
+                        "#version 450 core\nlayout(location = 0) in vec4 tint;\nlayout(location = 1) in vec2 uv;\nlayout(location = 2) in flat int kind;\nlayout(binding = 0) uniform sampler2D blocks;\nlayout(binding = 2) uniform sampler2D own;\nlayout(location = 4) uniform vec4 range;\nlayout(location = 5) uniform vec2 corner;\nlayout(location = 0) out vec4 colour;\n" + AWAY + "void main() {\n    if (range.z <= 0.0) {\n        float there = texelFetch(own, ivec2(gl_FragCoord.xy - corner), 0).r;\n        if (there < 1.0 && 1.0 / gl_FragCoord.w > away(there, range.xy) * 1.000002 + 0.01) discard;\n    }\n    vec4 c = kind == 2 ? textureLod(blocks, uv, 0.0) : texture(blocks, uv);\n    if (kind == 1 && c.a < 0.5 || kind == 2 && c.a < 0.1) discard;\n    // the lowest bits tell Voxy that this has its shadows already\n    colour = kind == 3 ? c * tint : vec4(c.rgb * tint.rgb, 1.0 / 255.0);\n}\n"
                      )
                   );
                   GL20.glLinkProgram(id);
@@ -445,6 +553,25 @@ public final class VoxyReal {
                   GL11.glDisable(3042);
                }
 
+               float[] range = range(view);
+               boolean zeroToOne = GL11.glGetInteger(37725) == 37727;
+               if (!clear) {
+                  target(port[2], port[3]);
+                  GL30.glBindFramebuffer(36160, own);
+                  GL11.glViewport(0, 0, port[2], port[3]);
+                  GL45.glClearNamedFramebufferfv(own, 6144, 0, new float[4]);
+                  GL45.glClearNamedFramebufferfv(own, 6145, 0, new float[]{1.0F});
+                  GL11.glDepthFunc(515);
+               } else {
+                  // (Voxy's depth is coarse out there: water a little above its ground must not vanish in it)
+                  GL45.glBindTextureUnit(2, ownDepth);
+                  GL33.glBindSampler(2, 0);
+                  GL11.glEnable(32823);
+                  GL11.glPolygonOffset(0.0F, reverse ? 4.0F : -4.0F);
+               }
+
+               GL20.glUniform4f(4, range[0], range[1], clear ? 0.0F : 1.0F, zeroToOne ? 1.0F : 0.0F);
+               GL20.glUniform2f(5, (float)port[0], (float)port[1]);
                float[] matrix = new Matrix4f(view.projection).mul(view.modelView).get(new float[16]);
                GL20.glUniformMatrix4fv(0, false, matrix);
                GL20.glUniform3f(2, VoxyCurve.radius(), VoxyCurve.start(), (float)(view.cameraY - Math.floor(view.cameraY / 32.0) * 32.0));
@@ -476,6 +603,13 @@ public final class VoxyReal {
                   }
                }
 
+               if (!clear) {
+                  GL30.glBindFramebuffer(36009, drawn);
+                  GL30.glBindFramebuffer(36008, read);
+                  GL11.glViewport(port[0], port[1], port[2], port[3]);
+                  lay(view, range, port, zeroToOne);
+               }
+
                var24 = false;
                break label193;
             } catch (RuntimeException var25) {
@@ -484,10 +618,15 @@ public final class VoxyReal {
                var24 = false;
             } finally {
                if (var24) {
+                  GL30.glBindFramebuffer(36009, drawn);
+                  GL30.glBindFramebuffer(36008, read);
+                  GL11.glViewport(port[0], port[1], port[2], port[3]);
+                  set(32823, oldOffset);
+                  GL11.glPolygonOffset(offsets[0], offsets[1]);
                   GL20.glUseProgram(oldProgram);
                   GL30.glBindVertexArray(oldVao);
 
-                  for (int i = 0; i < 2; i++) {
+                  for (int i = 0; i < 3; i++) {
                      GL45.glBindTextureUnit(i, textures[i]);
                      GL33.glBindSampler(i, samplers[i]);
                   }
@@ -502,10 +641,15 @@ public final class VoxyReal {
                }
             }
 
+            GL30.glBindFramebuffer(36009, drawn);
+            GL30.glBindFramebuffer(36008, read);
+            GL11.glViewport(port[0], port[1], port[2], port[3]);
+            set(32823, oldOffset);
+            GL11.glPolygonOffset(offsets[0], offsets[1]);
             GL20.glUseProgram(oldProgram);
             GL30.glBindVertexArray(oldVao);
 
-            for (int i = 0; i < 2; i++) {
+            for (int i = 0; i < 3; i++) {
                GL45.glBindTextureUnit(i, textures[i]);
                GL33.glBindSampler(i, samplers[i]);
             }
@@ -520,10 +664,15 @@ public final class VoxyReal {
             return;
          }
 
+         GL30.glBindFramebuffer(36009, drawn);
+         GL30.glBindFramebuffer(36008, read);
+         GL11.glViewport(port[0], port[1], port[2], port[3]);
+         set(32823, oldOffset);
+         GL11.glPolygonOffset(offsets[0], offsets[1]);
          GL20.glUseProgram(oldProgram);
          GL30.glBindVertexArray(oldVao);
 
-         for (int i = 0; i < 2; i++) {
+         for (int i = 0; i < 3; i++) {
             GL45.glBindTextureUnit(i, textures[i]);
             GL33.glBindSampler(i, samplers[i]);
          }
@@ -851,7 +1000,9 @@ public final class VoxyReal {
                               out.dx = (float)(x & 16);
                               out.dy = (float)(y & -16);
                               out.dz = (float)(z & 16);
+                              int from = out.count;
                               blocks.renderLiquid(pos, this, out, state, fluid);
+                              out.inside(from);
                               out.dx = out.dy = out.dz = 0.0F;
                            }
 
@@ -913,6 +1064,27 @@ public final class VoxyReal {
 
       private int at() {
          return (this.count - 1) * 28;
+      }
+
+      /**
+       * Keeps the pictures of these faces off their edges. Far away a pixel right between two blocks can lie a little outside of both, and what
+       * is next to water among the pictures is dark: a line across the sea.
+       */
+      void inside(int from) {
+         for (int v = from; v + 4 <= this.count; v += 4) {
+            for (int part = 16; part <= 20; part += 4) {
+               float middle = 0.0F;
+
+               for (int i = 0; i < 4; i++) {
+                  middle += this.data.getFloat((v + i) * 28 + part) * 0.25F;
+               }
+
+               for (int i = 0; i < 4; i++) {
+                  int at = (v + i) * 28 + part;
+                  this.data.putFloat(at, middle + (this.data.getFloat(at) - middle) * 0.94F);
+               }
+            }
+         }
       }
 
       public VertexConsumer setColor(int r, int g, int b, int a) {

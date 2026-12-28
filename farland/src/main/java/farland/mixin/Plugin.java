@@ -20,7 +20,7 @@ public final class Plugin implements IMixinConfigPlugin {
 
       boolean neo = voxy.contains("Neo");
       // these are about things of which only one of the two Voxys has any, or has them elsewhere
-      if (mixin.endsWith("VoxyEdgesMixin") || mixin.endsWith("VoxyNearMixin") || mixin.endsWith("VoxySeaMixin")) {
+      if (mixin.endsWith("VoxyEdgesMixin") || mixin.endsWith("VoxyNearMixin") || mixin.endsWith("VoxySeaMixin") || mixin.endsWith("VoxySearchMixin")) {
          return neo;
       }
 

@@ -43,10 +43,10 @@ public final class FarConfig {
          return Mth.clamp(this.threads, 1, 16);
       } else {
          int cores = Runtime.getRuntime().availableProcessors();
-         int byCores = Math.max(1, cores >= 12 ? cores * 3 / 4 : cores / 2);
+         int byCores = Math.max(1, cores / 2);
          long maxHeapMiB = Math.max(512L, Runtime.getRuntime().maxMemory() / 1048576L);
          int byHeap = (int)Math.max(1L, maxHeapMiB / 1536L);
-         return Mth.clamp(Math.min(byCores, byHeap), 1, 12);
+         return Mth.clamp(Math.min(byCores, byHeap), 1, 8);
       }
    }
 
