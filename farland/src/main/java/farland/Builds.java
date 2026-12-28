@@ -6,6 +6,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
@@ -38,7 +41,7 @@ final class Builds implements Shape {
    private final ChunkGeneratorStructureState state;
    private final List<StructureSet> sets = new ArrayList<>();
    private final Map<Integer, List<Structure>> steps;
-   private final ConcurrentHashMap<Long, List<Builds.Start>> regions = new ConcurrentHashMap<>();
+   private final ConcurrentHashMap<Long, Builds.Region> regions = new ConcurrentHashMap<>();
    private volatile boolean broken;
    private static final ThreadLocal<Builds.Around> AROUND = ThreadLocal.withInitial(Builds.Around::new);
 
@@ -65,27 +68,67 @@ final class Builds implements Shape {
          && step != Decoration.UNDERGROUND_ORES;
    }
 
+   /** Whoever needs a region helps to look through it: after a jump all threads need the same one, and stood waiting for a single one. */
    private List<Builds.Start> region(int rx, int rz) {
-      return this.regions.computeIfAbsent(ChunkPos.asLong(rx, rz), k -> {
-         List<Builds.Start> out = new ArrayList<>();
+      long key = ChunkPos.asLong(rx, rz);
 
-         for (int i = 0; i < 256 && !this.broken; i++) {
-            int cx = rx * 16 + i % 16;
-            int cz = rz * 16 + i / 16;
+      while (true) {
+         Builds.Region r = this.regions.computeIfAbsent(key, k -> new Builds.Region());
+         if (r.all != null) {
+            return r.all;
+         }
 
-            this.land.go();
-
+         for (int i = r.next.getAndIncrement(); i < 256; i = r.next.getAndIncrement()) {
             try {
-               this.begin(cx, cz, out);
-            } catch (LinkageError | RuntimeException var9) {
                this.land.go();
+               if (!this.broken) {
+                  List<Builds.Start> found = new ArrayList<>(0);
+                  this.begin(rx * 16 + i % 16, rz * 16 + i / 16, found);
+                  r.found[i] = found;
+               }
+            } catch (LinkageError | RuntimeException var9) {
+               if (this.land.over()) {
+                  this.regions.remove(key, r);
+                  this.land.go();
+               }
+
                this.broken = true;
                Farland.LOG.warn("[farland] No buildings in the distance", var9);
             }
+
+            if (r.left.decrementAndGet() == 0) {
+               List<Builds.Start> all = new ArrayList<>();
+
+               for (List<Builds.Start> found : r.found) {
+                  if (found != null) {
+                     all.addAll(found);
+                  }
+               }
+
+               r.all = all.isEmpty() ? List.of() : all;
+               r.done.countDown();
+            }
          }
 
-         return out.isEmpty() ? List.of() : out;
-      });
+         try {
+            while (!r.done.await(50L, TimeUnit.MILLISECONDS)) {
+               this.land.go();
+            }
+         } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Land.Over();
+         }
+      }
+   }
+
+   private static final class Region {
+      final AtomicInteger next = new AtomicInteger();
+      final AtomicInteger left = new AtomicInteger(256);
+      @SuppressWarnings("unchecked")
+      final List<Builds.Start>[] found = new List[256];
+      final CountDownLatch done = new CountDownLatch(1);
+      @Nullable
+      volatile List<Builds.Start> all;
    }
 
    private void begin(int cx, int cz, List<Builds.Start> out) {
@@ -130,6 +173,11 @@ final class Builds implements Shape {
       }
 
       return out == null ? List.of() : out;
+   }
+
+   /** Whether a building stands in this chunk. */
+   boolean built(int cx, int cz) {
+      return !this.broken && !this.at(cx, cz, 0, false).isEmpty();
    }
 
    void place(Field field, int step) {

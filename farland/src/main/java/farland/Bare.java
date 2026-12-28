@@ -8,7 +8,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 public final class Bare {
    private static final int KEPT = 65536;
    private static final AtomicReferenceArray<Bare.Known> CELLS = new AtomicReferenceArray<>(65536);
-   public static volatile boolean on = true;
+   /** Only while a world is open: the preview of FreeTerraForged asks for the same, and never twice. */
+   public static volatile boolean on;
 
    private Bare() {
    }

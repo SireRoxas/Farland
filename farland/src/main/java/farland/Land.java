@@ -7,7 +7,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -42,9 +41,11 @@ public final class Land {
    private final FarCaves caves;
    private final int cliff;
    public volatile boolean openCaves = true;
-   private final LinkedBlockingQueue<Runnable> lessons = new LinkedBlockingQueue<>();
+   private final java.util.ArrayList<Land.Lesson> lessons = new java.util.ArrayList<>();
    private final Map<Holder<Biome>, List<Long>> asked = new ConcurrentHashMap<>();
    private final Map<Holder<Biome>, AtomicInteger> open = new ConcurrentHashMap<>();
+   /** So many threads may learn what grows where, at most: goes by the setting for threads. */
+   public static volatile int helpers = 4;
    private volatile Thread[] pupils;
    private volatile boolean closed;
 
@@ -105,7 +106,7 @@ public final class Land {
          open.incrementAndGet();
          synchronized (this) {
             if (this.pupils == null) {
-               this.pupils = new Thread[Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 4))];
+               this.pupils = new Thread[Math.max(1, Math.min(helpers, Runtime.getRuntime().availableProcessors() / 4))];
 
                for (int i = 0; i < this.pupils.length; i++) {
                   Thread t = this.pupils[i] = new Thread(this::study, "farland-looks-" + i);
@@ -115,20 +116,57 @@ public final class Land {
             }
          }
 
-         this.lessons.add(() -> {
+         Land.Lesson lesson = new Land.Lesson(biome, cx, cz, () -> {
             try (LandTiles tiles = new LandTiles(this)) {
                tiles.learn(biome, cx, cz);
             } finally {
                open.decrementAndGet();
             }
          });
+         synchronized (this.lessons) {
+            this.lessons.add(lesson);
+            this.lessons.notify();
+         }
+      }
+   }
+
+   private record Lesson(Holder<Biome> biome, int cx, int cz, Runnable what) {
+   }
+
+   /** Where the player is: what is near there is learned first. */
+   public volatile double eyeX;
+   public volatile double eyeZ;
+
+   /** Waits for the next lesson: biomes of which nothing is known first, then those of which little is, and of these the nearest. */
+   private Runnable next() throws InterruptedException {
+      synchronized (this.lessons) {
+         while (this.lessons.isEmpty()) {
+            this.lessons.wait();
+         }
+
+         int best = 0;
+         double least = Double.MAX_VALUE;
+
+         for (int i = 0; i < this.lessons.size(); i++) {
+            Land.Lesson l = this.lessons.get(i);
+            double far = Math.hypot(l.cx * 16.0 - this.eyeX, l.cz * 16.0 - this.eyeZ) + 1.0E8 * LandTiles.looked(this, l.biome);
+            if (far < least) {
+               least = far;
+               best = i;
+            }
+         }
+
+         Land.Lesson l = this.lessons.get(best);
+         this.lessons.set(best, this.lessons.get(this.lessons.size() - 1));
+         this.lessons.remove(this.lessons.size() - 1);
+         return l.what;
       }
    }
 
    private void study() {
       while (!this.closed) {
          try {
-            this.lessons.take().run();
+            this.next().run();
          } catch (InterruptedException var2) {
             return;
          } catch (Over e) {
@@ -166,6 +204,7 @@ public final class Land {
       }
 
       this.closed = true;
+      Bare.on = false;
       Bare.clear();
       FarGround.forget();
       synchronized (this) {
@@ -261,6 +300,10 @@ public final class Land {
    }
 
    boolean open(boolean exact) {
+      if (!Bare.on && !this.closed) {
+         Bare.on = true;
+      }
+
       boolean is = FarGround.open(this.level, this.generator, this.random, exact);
       FarGround.shape(exact ? this.builds : null);
       return is;

@@ -37,6 +37,7 @@
     "VoxyWorldUpdaterMixin",
     "VoxyOneOfUsMixin",
     "VoxyReloadMixin",
+    "VoxyRingMixin", "VoxySearchMixin",
     "AtlasMixin",
     "GameMixin",
     "ViewMixin"

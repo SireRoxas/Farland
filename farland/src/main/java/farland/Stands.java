@@ -98,7 +98,9 @@ final class Stands {
 
       if (!rock) {
          float own = share(of, gentlest, 0);
-         return own >= 0.0F ? own : share(of, gentlest, KINDS * 2);
+         own = own >= 0.0F ? own : share(of, gentlest, KINDS * 2);
+         int k = Math.min(KINDS - 1, gentlest / STEP);
+         return of.get(k * 2) >= PLENTY ? own : Math.min(own, this.most(k, 2));
       }
 
       // rock is rare where trees are: until enough of it was seen here, it has as much less than the soil as in all other land
@@ -115,8 +117,22 @@ final class Stands {
          return n >= ENOUGH ? w / n : -1.0F;
       }
 
-      float guess = soil * this.less(kind);
+      float guess = Math.min(soil * this.less(kind), this.most(kind, 0));
       return (w + (PLENTY - n) * guess) / PLENTY;
+   }
+
+   /**
+    * No more than this is under trees where it is steep, whatever the biome: three times as much as in all of them. What is known of a biome is
+    * mostly of its gentle parts, and says little about its cliffs.
+    */
+   private float most(int kind, int from) {
+      float least = 1.0F;
+
+      for (int k = 4; k <= kind; k++) {
+         least = Math.min(least, 3.0F * (this.all.get(k * 4 + from + 1) + 4.0F) / (this.all.get(k * 4 + from) + 200.0F));
+      }
+
+      return least;
    }
 
    /** How much less is under trees on rock than on soil as steep, all over. */

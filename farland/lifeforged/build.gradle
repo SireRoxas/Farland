@@ -28,7 +28,7 @@ tasks.register('packModified', Zip) {
     from('src/main/resources')
     from(zipTree(official)) {
         // the classes and lists in src/ take the place of the official ones
-        def replaced = ['FtfTerrain', 'StillLifeClimateBridge', 'mixin/DecorateSnowFeatureMixin', 'mixin/UnifiedBiomeSourceMixin']
+        def replaced = ['FtfTerrain', 'Provinces', 'StillLifeClimateBridge', 'mixin/DecorateSnowFeatureMixin', 'mixin/UnifiedBiomeSourceMixin']
         // (a loop, not each { }: in a closure of its own this would leave out ours too)
         for (name in replaced) {
             exclude "stilllife/ftfbridge/${name}.class", "stilllife/ftfbridge/${name}\$*.class"
@@ -37,7 +37,7 @@ tasks.register('packModified', Zip) {
         filesMatching('META-INF/neoforge.mods.toml') {
             filter { line ->
                 line.replace('displayName = "Lifeforged"', 'displayName = "Lifeforged (Modified)"')
-                    .replaceAll(/^(\s*version\s*=\s*)"6\.1\.3"/, '$1"6.1.4-farland"')
+                    .replaceAll(/^(\s*version\s*=\s*)"6\.1\.3"/, '$1"6.1.4-farland.3"')
             }
         }
     }

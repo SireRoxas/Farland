@@ -22,6 +22,8 @@ final class Worn implements FilterGrid {
    static final int COARSEST = Integer.getInteger("farland.worn", 4);
    private final Cell[] cells = new Cell[SIZE * SIZE];
    private final Cell[] row = new Cell[SIZE];
+   /** Those with a climate too. */
+   private final boolean[] whole = new boolean[SIZE * SIZE];
    private final float[] xs = new float[SIZE];
    private final float[] zs = new float[SIZE];
    private int x0;
@@ -45,8 +47,7 @@ final class Worn implements FilterGrid {
 
          for (int x = 0; x < SIZE; x++) {
             Cell c = this.cells[z * SIZE + x];
-            boolean inside = x >= EDGE && z >= EDGE && x < SIZE - EDGE && z < SIZE - EDGE && (x - EDGE) % FINE == 0 && (z - EDGE) % FINE == 0;
-            if (inside) {
+            if (this.whole[z * SIZE + x] = made(x, z, voxel)) {
                // made already for this tile
                c.copyFrom(CellSampler.getCachedOrLookup(ctx.lookup, this.x0 + x * step, this.z0 + z * step, true));
             } else {
@@ -57,7 +58,8 @@ final class Worn implements FilterGrid {
          }
 
          if (n > 0) {
-            ctx.heightmap.applyBatch(this.row, this.xs, this.zs, n, true, true);
+            // the wearing asks for nothing of the climate
+            ctx.heightmap.applyBatch(this.row, this.xs, this.zs, n, true, false);
          }
       }
 
@@ -67,16 +69,37 @@ final class Worn implements FilterGrid {
          float more = step < 4 ? 1.0F : (step < 8 ? 1.01F : (step < 16 ? 1.05F : 1.1F));
 
          for (Cell c : this.cells) {
-            c.gradient *= more;
+            // nothing at all would mean that nobody has looked yet
+            c.gradient = Math.max(1.0E-6F, c.gradient * more);
          }
       }
 
       return CellSampler.pushLookupOverride(ctx.lookup, (x, z, climate) -> {
          int dx = x - this.x0;
          int dz = z - this.z0;
-         return dx >= 0 && dz >= 0 && dx < SIZE * step && dz < SIZE * step && dx % step == 0 && dz % step == 0
-            ? this.cells[dz / step * SIZE + dx / step] : null;
+         if (dx < 0 || dz < 0 || dx >= SIZE * step || dz >= SIZE * step || dx % step != 0 || dz % step != 0) {
+            return null;
+         }
+
+         int at = dz / step * SIZE + dx / step;
+         return this.whole[at] || !climate ? this.cells[at] : null;
       });
+   }
+
+   /** Whether the sheet of the tile has this column: its own, those of the columns next to the tile, and with 4 blocks to one the 4x4 corners. */
+   private static boolean made(int x, int z, int voxel) {
+      x -= EDGE;
+      z -= EDGE;
+      boolean inX = x >= 0 && x < 32 * FINE;
+      boolean inZ = z >= 0 && z < 32 * FINE;
+      boolean middle = Math.floorMod(x, FINE) == 0 && Math.floorMod(z, FINE) == 0;
+      if (middle && inX && inZ) {
+         return true;
+      } else if (voxel >= 8) {
+         return middle && (inX || inZ);
+      } else {
+         return voxel == 4 && FINE == 2 && (x & 1) != 0 && (z & 1) != 0 && (inX || inZ);
+      }
    }
 
    /** How steep the generator holds this column of the tile to be. */

@@ -11,6 +11,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class VoxyRealMixin {
    @Inject(method = "runPipeline", at = @At("HEAD"), require = 0)
    private void farland$begin(Viewport<?> view, int a, int b, int c, CallbackInfo ci) {
+      // (the shaders make the sea one level piece with it: without a size they do nothing)
+      farland.voxy.VoxyReal.size(view.width, view.height);
       farland.voxy.VoxyReal.begin((AbstractRenderPipeline)(Object)this);
    }
 

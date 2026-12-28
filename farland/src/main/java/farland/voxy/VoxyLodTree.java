@@ -185,20 +185,153 @@ public final class VoxyLodTree {
 			try {
 				long[] raw = Voxys.blocks(section);
 				boolean changed = false;
+				int sides = 0;
 				for (int i = 0; i < VOXELS; i++) {
 					int q = i >> 4 & 1 | (i >> 9 & 1) << 1;
 					if (tops[q] != Integer.MIN_VALUE && sy * 2 + (i >> 14) > tops[q] && !Mapper.isAir(raw[i])) {
 						raw[i] = UNWRITTEN;
+						sides |= SIDES[i];
 						changed = true;
 					}
 				}
 				if (changed) {
-					engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, 0b111111);
+					engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, sides);
 				}
 			} finally {
 				section.release();
 			}
 		}
+	}
+
+	private static final int ALL_SIDES = 0b111111;
+	/** For every place in a section, the neighbors (down, up, west, east, north, south) that can see it. */
+	private static final byte[] SIDES = new byte[VOXELS];
+	/** All of a voxel but its biome: a neighbor's faces depend on the block and the light next to them only. */
+	private static final long BUT_BIOME = ~(0x1FFL << 47);
+
+	static {
+		for (int i = 0; i < VOXELS; i++) {
+			int x = i & 31;
+			int z = i >> 5 & 31;
+			int y = i >> 10;
+			SIDES[i] = (byte) ((y == 0 ? 1 : 0) | (y == 31 ? 2 : 0) | (x == 0 ? 4 : 0) | (x == 31 ? 8 : 0) | (z == 0 ? 16 : 0) | (z == 31 ? 32 : 0));
+		}
+	}
+
+	static boolean looksOther(long old, long next) {
+		return ((old ^ next) & BUT_BIOME) != 0L;
+	}
+
+	static int sidesAt(int i) {
+		return SIDES[i];
+	}
+
+	/** Nothing was in this section before, so its neighbors took it for unknown land. */
+	static boolean unwritten(long[] raw) {
+		for (long v : raw) {
+			if (v != 0L) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** The neighbors whose faces change when {@code next} takes the place of {@code old}: only those have to be built again. */
+	static int sides(long[] old, long[] next) {
+		if (unwritten(old)) {
+			return ALL_SIDES;
+		}
+		int sides = 0;
+		for (int a = 0; a < 1024 && sides != ALL_SIDES; a++) {
+			int u = a & 31;
+			int v = a >> 5;
+			sides |= looksOther(old[a], next[a]) ? 1 : 0;
+			sides |= looksOther(old[a | 31 << 10], next[a | 31 << 10]) ? 2 : 0;
+			int x = u << 5 | v << 10;
+			sides |= looksOther(old[x], next[x]) ? 4 : 0;
+			sides |= looksOther(old[x | 31], next[x | 31]) ? 8 : 0;
+			int z = u | v << 10;
+			sides |= looksOther(old[z], next[z]) ? 16 : 0;
+			sides |= looksOther(old[z | 31 << 5], next[z | 31 << 5]) ? 32 : 0;
+		}
+		return sides;
+	}
+
+	/** Only there because of what lies below it. */
+	private static boolean blank(WorldEngine engine, int lvl, int x, int y, int z) {
+		WorldSection section = engine.acquireIfExists(lvl, x, y, z);
+		if (section == null) {
+			return true;
+		}
+		try {
+			return unwritten(Voxys.blocks(section));
+		} finally {
+			section.release();
+		}
+	}
+
+	/**
+	 * Where finer land comes before that of the levels between, those get what the coarser land shows: once a coarse tile is taken apart, all
+	 * that is not there in smaller pieces is a hole.
+	 *
+	 * @param to the finest level to be filled
+	 * @return whether there was coarser land to take it from
+	 */
+	static boolean split(WorldEngine engine, RealChunks real, farland.LodTile tile, int to) {
+		boolean any = false;
+		int low = tile.voxelMinY << tile.lvl;
+		int high = (tile.voxelMinY + tile.voxelsY << tile.lvl) - 1;
+		for (int lvl = WorldEngine.MAX_LOD_LAYER; lvl > to; lvl--) {
+			int x = tile.tileX >> lvl - tile.lvl;
+			int z = tile.tileZ >> lvl - tile.lvl;
+			int from = low >> 5 + lvl;
+			int until = high >> 5 + lvl;
+			// by quarters, from the bottom to the top: where finer land is there, what it lacks above is air
+			int there = 0;
+			for (int y = from; y <= until && there != 15; y++) {
+				WorldSection section = engine.acquireIfExists(lvl, x, y, z);
+				if (section == null) {
+					continue;
+				}
+				try {
+					int children = section.getNonEmptyChildren() & 0xFF;
+					for (int o = 0; o < 8 && children != 0; o++) {
+						if ((there & 1 << (o & 3)) == 0 && (children & childBit(o & 1, o >> 2, o >> 1 & 1)) != 0
+								&& !blank(engine, lvl - 1, x * 2 + (o & 1), y * 2 + (o >> 2), z * 2 + (o >> 1 & 1))) {
+							there |= 1 << (o & 3);
+						}
+					}
+				} finally {
+					section.release();
+				}
+			}
+			any = there == 15;
+			if (any) {
+				continue;
+			}
+			int octants = 0;
+			for (int o = 0; o < 8; o++) {
+				if ((there & 1 << (o & 3)) == 0) {
+					octants |= childBit(o & 1, o >> 2, o >> 1 & 1);
+				}
+			}
+			for (int y = from; y <= until; y++) {
+				WorldSection section = engine.acquireIfExists(lvl, x, y, z);
+				if (section == null) {
+					continue;
+				}
+				try {
+					long[] data = Voxys.blocks(section);
+					if (hasBlocks(data)) {
+						any = true;
+						fillOctants(engine, real, section, data, octants);
+					}
+				} finally {
+					section.release();
+				}
+			}
+		}
+		return any;
 	}
 
 	/**
@@ -226,7 +359,7 @@ public final class VoxyLodTree {
 			int childY = parent.y * 2 + oy;
 			int childZ = parent.z * 2 + oz;
 			// what was only filled in before is filled in again
-			if ((existing & bit) != 0 && !(childLvl == 0 && real.complete && !VoxyReal.drawn(childX, childZ))) {
+			if ((existing & bit) != 0 && !(childLvl == 0 ? real.complete && !VoxyReal.drawn(childX, childZ) : blank(engine, childLvl, childX, childY, childZ))) {
 				continue;
 			}
 			if (allReal(real, childLvl, childX, childY, childZ)) {
@@ -247,6 +380,7 @@ public final class VoxyLodTree {
 				long[] raw = Voxys.blocks(section);
 				boolean isComplete = real.complete;
 				int delta = 0;
+				int sides = unwritten(raw) ? ALL_SIDES : 0;
 				boolean changed = false;
 				boolean anyOursBlock = false;
 				for (int ly = 0; ly < 32; ly++) {
@@ -269,6 +403,9 @@ public final class VoxyLodTree {
 							continue;
 						}
 						raw[i] = next;
+						if (looksOther(old, next)) {
+							sides |= SIDES[i];
+						}
 						if (childLvl == 0) {
 							delta += isNotAirInt(next) - isNotAirInt(old);
 						}
@@ -282,7 +419,7 @@ public final class VoxyLodTree {
 						engine.markDirty(
 								section,
 								WorldEngine.UPDATE_TYPE_BLOCK_BIT | (stateChanged ? WorldEngine.UPDATE_TYPE_CHILD_EXISTENCE_BIT : 0),
-								0b111111
+								sides
 						);
 					}
 					if (section.getNonEmptyChildren() != 0) {
@@ -290,7 +427,7 @@ public final class VoxyLodTree {
 					}
 				} else {
 					if (changed) {
-						engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, 0b111111);
+						engine.markDirty(section, WorldEngine.UPDATE_TYPE_BLOCK_BIT, sides);
 					}
 					if (anyOursBlock || section.getNonEmptyChildren() != 0) {
 						added |= (byte) bit;
@@ -505,6 +642,22 @@ public final class VoxyLodTree {
 			synchronized (this) {
 				return this.coarseMacros.contains(key(lvl4X, lvl4Z));
 			}
+		}
+
+		/** Whether an explored chunk lies in this tile, as far as is known. */
+		public synchronized boolean any(int lvl, int x, int z) {
+			if (!this.complete) {
+				return true;
+			}
+			int size = 2 << lvl;
+			for (int dz = 0; dz < size; dz++) {
+				for (int dx = 0; dx < size; dx++) {
+					if (this.sections.get(key(x * size + dx, z * size + dz)) != 0L) {
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 
 		public static long sectionBit(int sectionY) {

@@ -171,7 +171,7 @@ final class VoxyShaders {
                        bool farlandSea = quad.axis == 0u && farlandFrom.z > 0;
                        if (farlandSea) {
                            farlandEdge = vec4(quad.basePoint.xz, quad.basePoint.xz + quad.quadSizeAddin * quad.lodScale);
-                           vec4 farlandDown = MVP[1] * (round(quad.basePoint.y * 32.0) / 32.0) + MVP[3];
+                           vec4 farlandDown = MVP[1] * (round(quad.basePoint.y * 64.0) / 64.0) + MVP[3];
                            farlandHome = inverse(mat3(MVP[0].xyw, MVP[2].xyw, farlandDown.xyw));
                        }
                        vec4 farlandC = MVP * vec4(quad.basePoint, 1.0);
